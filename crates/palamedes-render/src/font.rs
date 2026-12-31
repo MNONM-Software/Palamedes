@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont, VariableFont, point};
 use glam::Vec2;
 
 use crate::{Color, Image, RenderError, Size, Sprite, TextureId, Textures};
@@ -44,7 +44,24 @@ impl Font {
         size: f32,
         color: Color,
     ) -> Result<Self, RenderError> {
-        Self::load(textures, file, size, color, |coverage| coverage)
+        Self::load(textures, &open(file)?, size, color, |coverage| coverage)
+    }
+
+    /// Like [`smooth`](Self::smooth), for a file that has every thickness inside: 400 is a normal text and
+    /// 700 a bold one. They are called variable fonts.
+    pub fn weighted(
+        textures: &mut Textures,
+        file: &[u8],
+        weight: f32,
+        size: f32,
+        color: Color,
+    ) -> Result<Self, RenderError> {
+        let mut font = open(file)?;
+        if !font.set_variation(b"wght", weight) {
+            let reason = "it has only one thickness: use `Font::smooth`, or a variable font";
+            return Err(RenderError::Font(reason.into()));
+        }
+        Self::load(textures, &font, size, color, |coverage| coverage)
     }
 
     /// A font made of dots, with hard edges. They are only right at the size they were drawn for,
@@ -57,7 +74,7 @@ impl Font {
         color: Color,
     ) -> Result<Self, RenderError> {
         let size = original * f32::from(times);
-        Self::load(textures, file, size, color, |coverage| f32::from(coverage >= 0.5))
+        Self::load(textures, &open(file)?, size, color, |coverage| f32::from(coverage >= 0.5))
     }
 
     /// The font that comes with the engine, made of dots. With 1, a capital letter is 10 units high.
@@ -67,7 +84,7 @@ impl Font {
 
     fn load(
         textures: &mut Textures,
-        file: &[u8],
+        font: &FontRef,
         size: f32,
         color: Color,
         edge: impl Fn(f32) -> f32,
@@ -75,7 +92,6 @@ impl Font {
         if !(1.0..=MAX_SIZE).contains(&size) {
             return Err(RenderError::InvalidFontSize { size, max: MAX_SIZE });
         }
-        let font = FontRef::try_from_slice(file).map_err(|e| RenderError::Font(e.to_string()))?;
         let per_em = font.units_per_em().ok_or_else(|| RenderError::Font("no size".into()))?;
         // ab_glyph measures from the highest to the lowest point, and everybody else by the em.
         let scale = PxScale::from(size * font.height_unscaled() / per_em);
@@ -202,6 +218,10 @@ fn symbols() -> impl Iterator<Item = char> {
     (' '..='~').chain('\u{a0}'..='ÿ').filter(|&symbol| symbol != '\u{ad}').chain("–—‘’“”…€".chars())
 }
 
+fn open(file: &[u8]) -> Result<FontRef<'_>, RenderError> {
+    FontRef::try_from_slice(file).map_err(|e| RenderError::Font(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +243,12 @@ mod tests {
             textures.images.iter().flat_map(|image| image.pixels.iter().skip(3).step_by(4));
         assert!(alphas.all(|&alpha| alpha == 0 || alpha == 255));
         assert_eq!(font.middle, (font.middle).round());
+    }
+
+    #[test]
+    fn a_font_with_one_thickness_says_so() {
+        let error = Font::weighted(&mut Textures::new(), JERSEY, 700.0, 16.0, WHITE);
+        assert!(error.expect_err("it is not variable").to_string().contains("Font::smooth"));
     }
 
     /// If the original size was wrong, the letters would not have whole dots.
