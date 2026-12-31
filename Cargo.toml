@@ -38,6 +38,8 @@ web-time = "1.1.0"
 pollster = "1.0.3"
 wasm-bindgen-futures = "0.4.81"
 console_error_panic_hook = "0.1.7"
+# The storage of the browser. winit already brings it.
+web-sys = { version = "0.3.108", features = ["Storage", "Window"] }
 # Only WAV without compression: every other format makes the web build larger.
 kira = { version = "=0.12.6", default-features = false, features = ["cpal", "pcm", "wav"] }
 

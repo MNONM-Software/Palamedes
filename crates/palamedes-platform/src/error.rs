@@ -9,6 +9,7 @@ pub enum PlatformError {
     Render(RenderError),
     Sound(String),
     WriteCapture { path: PathBuf, cause: io::Error },
+    Storage { name: String, cause: String },
 }
 
 impl fmt::Display for PlatformError {
@@ -29,6 +30,9 @@ impl fmt::Display for PlatformError {
                 "Cannot write the capture to `{}`: {cause}. Check that the folder exists",
                 path.display()
             ),
+            Self::Storage { name, cause } => {
+                write!(f, "Cannot keep or read `{name}` between games: {cause}")
+            }
         }
     }
 }

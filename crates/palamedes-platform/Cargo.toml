@@ -21,6 +21,7 @@ pollster.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook.workspace = true
 wasm-bindgen-futures.workspace = true
+web-sys.workspace = true
 
 [features]
 # Development mode: tools drawn over the game. Never in a published game.

@@ -2197,6 +2197,7 @@ dependencies = [
  "palamedes-render",
  "pollster",
  "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
  "winit",
 ]

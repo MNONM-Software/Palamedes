@@ -7,6 +7,7 @@ mod error;
 mod game;
 mod keyboard;
 mod mouse;
+mod storage;
 
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ pub use error::PlatformError;
 pub use game::Game;
 pub use keyboard::{Key, Keyboard};
 pub use mouse::{Mouse, MouseButton};
+pub use storage::Storage;
 
 use app::{App, GpuReady, Host};
 use game::{DrawHost, GameHost};
