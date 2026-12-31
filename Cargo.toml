@@ -27,6 +27,8 @@ glam = { version = "=0.34.4", features = ["libm", "serde"] }
 # palamedes-render. The wgpu version is the one egui asks for (GENESIS.md, section 2).
 wgpu = { version = "=30.0.2", features = ["webgl"] }
 png = "0.18.1"
+# To read 3D models. Without `import`, which adds image decoders and files outside of the `.glb`.
+gltf = { version = "=1.4.1", default-features = false, features = ["names", "utils"] }
 # To draw the letters of a font. The version that winit already uses on Linux.
 ab_glyph = { version = "=0.2.33", default-features = false, features = ["std"] }
 

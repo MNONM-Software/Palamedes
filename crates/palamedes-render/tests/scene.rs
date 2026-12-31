@@ -1,0 +1,314 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::sync::{Mutex, PoisonError};
+
+use palamedes_render::{
+    Camera, Camera3d, Color, Frame, Group, Image, Instance, Light, Lighting, Model, RenderError,
+    Scene, Size, Sprite, Sun, Textures, Vec2, Vec3,
+};
+
+const SIZE: Size = Size { width: 80, height: 60 };
+const SKY: Color = Color::rgb(38, 70, 83);
+const WHITE: Color = Color::rgb(255, 255, 255);
+const BLACK: Color = Color::rgb(0, 0, 0);
+
+/// One at a time, like in `capture.rs`.
+fn capture(textures: &Textures, frame: &Frame) -> Result<Image, RenderError> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    pollster::block_on(palamedes_render::capture(textures, frame, SIZE))
+}
+
+/// A `.glb` with one flat square, looking up, for each `(name, half of its side, color)`. All of
+/// them use the same image, if there is one, repeated twice on each side.
+fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
+    let mut data = Vec::new();
+    let (mut nodes, mut meshes, mut materials) = (vec![], vec![], vec![]);
+    let (mut views, mut accessors) = (vec![], vec![]);
+    let mut add = |bytes: Vec<u8>, kind: &str, number: u32, count: usize, bounds: String| {
+        views.push(format!(
+            r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+            data.len(),
+            bytes.len()
+        ));
+        accessors.push(format!(
+            r#"{{"bufferView":{},"componentType":{number},"count":{count},"type":"{kind}"{bounds}}}"#,
+            views.len() - 1
+        ));
+        data.extend(bytes);
+        accessors.len() - 1
+    };
+    let floats = |values: &[f32]| values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+    for (index, (name, half, [r, g, b])) in squares.iter().enumerate() {
+        let h = *half;
+        let corners = [-h, 0.0, -h, -h, 0.0, h, h, 0.0, h, h, 0.0, -h];
+        let bounds = format!(r#","min":[-{h},0,-{h}],"max":[{h},0,{h}]"#);
+        let position = add(floats(&corners), "VEC3", 5126, 4, bounds);
+        let normal = add(floats(&[0.0, 1.0, 0.0].repeat(4)), "VEC3", 5126, 4, String::new());
+        let place = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0];
+        let place = add(floats(&place), "VEC2", 5126, 4, String::new());
+        let triangles = [0_u32, 1, 2, 0, 2, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let indices = add(triangles, "SCALAR", 5125, 6, String::new());
+        nodes.push(format!(
+            r#"{{"name":"{name}","mesh":{index},"translation":[{},0,0]}}"#,
+            index * 100
+        ));
+        meshes.push(format!(
+            r#"{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{place}}},"indices":{indices},"material":{index}}}]}}"#
+        ));
+        let texture = if png.is_some() { r#","baseColorTexture":{"index":0}"# } else { "" };
+        materials.push(format!(
+            r#"{{"name":"{name}","pbrMetallicRoughness":{{"baseColorFactor":[{r},{g},{b},1],"metallicFactor":0{texture}}}}}"#
+        ));
+    }
+    let images = png.map_or(String::new(), |png| {
+        views.push(format!(
+            r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+            data.len(),
+            png.len()
+        ));
+        data.extend(png);
+        let view = views.len() - 1;
+        format!(
+            r#","images":[{{"bufferView":{view},"mimeType":"image/png"}}],"textures":[{{"source":0}}]"#
+        )
+    });
+    data.resize(data.len().next_multiple_of(4), 0);
+    let list = |items: Vec<String>| items.join(",");
+    let all = (0..squares.len()).map(|index| index.to_string()).collect();
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[{}]}}],"nodes":[{}],"meshes":[{}],"materials":[{}],"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]{images}}}"#,
+        list(all),
+        list(nodes),
+        list(meshes),
+        list(materials),
+        data.len(),
+        list(views),
+        list(accessors)
+    )
+    .into_bytes();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let number = |value: usize| (value as u32).to_le_bytes();
+    [
+        b"glTF".as_slice(),
+        &number(2),
+        &number(28 + json.len() + data.len()),
+        &number(json.len()),
+        b"JSON",
+        &json,
+        &number(data.len()),
+        b"BIN\0",
+        &data,
+    ]
+    .concat()
+}
+
+/// From 100 meters above, with the sun also above. Up on the screen is -Z.
+fn above(groups: Vec<Group>) -> Frame {
+    let scene = Scene {
+        camera: Camera3d::around(Vec3::ZERO, 100.0, 0.0, std::f32::consts::FRAC_PI_2),
+        sun: Sun { direction: Vec3::Y, color: WHITE, intensity: 1.0, ambient: BLACK },
+        groups,
+        moving: vec![],
+        view_distance: 1000.0,
+    };
+    let camera = Camera { center: Vec2::ZERO, min_visible_height: 60 };
+    Frame { scene: Some(scene), ..Frame::new(SKY, camera, vec![]) }
+}
+
+fn scene(frame: &mut Frame) -> &mut Scene {
+    frame.scene.as_mut().expect("a scene")
+}
+
+fn at(image: &Image, x: u32, y: u32) -> [u8; 3] {
+    let start = ((y * image.size.width + x) * 4) as usize;
+    [image.pixels[start], image.pixels[start + 1], image.pixels[start + 2]]
+}
+
+fn close(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3)
+}
+
+/// Linear, as glTF writes the colors. In sRGB it is 188.
+const GRAY: [f32; 3] = [0.5; 3];
+
+#[test]
+fn a_model_shows_its_color_over_the_background() {
+    let mut textures = Textures::new();
+    let bytes = glb(&[("floor", 10.0, GRAY), ("tint_wall", 10.0, GRAY)], None);
+    let mut models = Model::from_glb(&bytes).expect("models");
+    assert_eq!(models.keys().collect::<Vec<_>>(), ["floor", "tint_wall"]);
+    // Side by side in the file, but each one starts at its own origin.
+    let [floor, wall] = ["floor", "tint_wall"].map(|name| {
+        let model = models.remove(name).expect("a model");
+        assert_eq!(model.triangles(), 2);
+        textures.add_model(model)
+    });
+    assert_eq!(wall.size(), Vec3::new(20.0, 0.0, 20.0));
+    let red = Color::rgb(255, 0, 0);
+    let copy = |model, x| Instance::new(model, Vec3::new(x, 0.0, 0.0)).tinted(red);
+    let image =
+        capture(&textures, &above(vec![Group::new(vec![copy(floor, -15.0), copy(wall, 15.0)])]))
+            .expect("capture");
+    assert_eq!(at(&image, 40, 2), [SKY.r, SKY.g, SKY.b]);
+    // Only the material that asks for it takes the color of the copy. A bit of shine is added.
+    let (plain, tinted) = (at(&image, 28, 30), at(&image, 52, 30));
+    assert!(plain.iter().all(|value| (186..=200).contains(value)), "{plain:?}");
+    assert!((186..=200).contains(&tinted[0]) && tinted[1] < 70, "{tinted:?}");
+}
+
+#[test]
+fn what_is_closer_covers_what_is_behind_in_any_order() {
+    let mut textures = Textures::new();
+    let bytes = glb(&[("a", 10.0, [1.0, 0.0, 0.0]), ("b", 10.0, [0.0, 0.0, 1.0])], None);
+    let mut models = Model::from_glb(&bytes).expect("models");
+    let [red, blue] =
+        ["a", "b"].map(|name| textures.add_model(models.remove(name).expect("model")));
+    let high = Vec3::new(0.0, 5.0, 0.0);
+    for (top, bottom) in [(red, blue), (blue, red)] {
+        let copies = vec![Instance::new(top, high), Instance::new(bottom, Vec3::ZERO)];
+        let image = capture(&textures, &above(vec![Group::new(copies)])).expect("capture");
+        let [r, _, b] = at(&image, 40, 30);
+        assert_eq!(r > b, top == red);
+    }
+}
+
+#[test]
+fn what_is_high_gives_shadow_and_what_moves_too() {
+    let mut textures = Textures::new();
+    let bytes = glb(&[("floor", 40.0, GRAY), ("roof", 5.0, GRAY)], None);
+    let mut models = Model::from_glb(&bytes).expect("models");
+    let [floor, roof] =
+        ["floor", "roof"].map(|name| textures.add_model(models.remove(name).expect("a model")));
+    let floor = Group::new(vec![Instance::new(floor, Vec3::ZERO)]);
+    let roof = Instance::new(roof, Vec3::new(0.0, 10.0, 0.0));
+    let mut frame = above(vec![floor.clone()]);
+    // From the right, so that the shadow is 10 meters to the left.
+    scene(&mut frame).sun.direction = Vec3::new(1.0, 1.0, 0.0);
+    let (shade, sunny) = ((32, 30), (54, 30));
+    let empty = capture(&textures, &frame).expect("capture");
+    assert_eq!(at(&empty, shade.0, shade.1), at(&empty, sunny.0, sunny.1));
+
+    scene(&mut frame).moving = vec![roof];
+    let moving = capture(&textures, &frame).expect("capture");
+    // Without ambient light, only a bit of shine is left.
+    assert!(at(&moving, shade.0, shade.1)[0] < 60, "{:?}", at(&moving, shade.0, shade.1));
+    assert_eq!(at(&moving, sunny.0, sunny.1), at(&empty, sunny.0, sunny.1));
+
+    scene(&mut frame).moving = vec![];
+    scene(&mut frame).groups = vec![floor, Group::new(vec![roof])];
+    assert_eq!(capture(&textures, &frame).expect("capture"), moving);
+}
+
+#[test]
+fn images_repeat_and_keep_their_place() {
+    // Red, green, blue and white, from the top left corner.
+    let pixels =
+        [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]].concat();
+    let png = Image { size: Size { width: 2, height: 2 }, pixels }.to_png().expect("png");
+    let mut textures = Textures::new();
+    // The image goes twice on each side: 20 meters each one.
+    let mut models =
+        Model::from_glb(&glb(&[("floor", 20.0, [1.0; 3])], Some(&png))).expect("models");
+    let floor = textures.add_model(models.remove("floor").expect("a model"));
+    let image =
+        capture(&textures, &above(vec![Group::new(vec![Instance::new(floor, Vec3::ZERO)])]))
+            .expect("capture");
+    // One meter is 0.82 pixels, so each color covers 8.
+    let color = |x: f32, z: f32| {
+        at(&image, (40.0 + x * 0.824) as u32, (30.0 + z * 0.824) as u32).map(|value| value > 128)
+    };
+    for (x, z) in [(-15.0, -15.0), (5.0, -15.0), (-15.0, 5.0), (5.0, 5.0)] {
+        assert_eq!(color(x, z), [true, false, false], "red at {x}, {z}");
+        assert_eq!(color(x + 10.0, z), [false, true, false], "green at {x}, {z}");
+        assert_eq!(color(x, z + 10.0), [false, false, true], "blue at {x}, {z}");
+        assert_eq!(color(x + 10.0, z + 10.0), [true; 3], "white at {x}, {z}");
+    }
+}
+
+#[test]
+fn from_far_away_the_simple_model_is_used() {
+    let bytes = glb(&[("near", 10.0, [1.0, 0.0, 0.0]), ("simple", 10.0, [0.0, 0.0, 1.0])], None);
+    let mut models = Model::from_glb(&bytes).expect("models");
+    let (near, simple) =
+        (models.remove("near").expect("near"), models.remove("simple").expect("far"));
+    for (distance, is_simple) in [(300.0, false), (50.0, true)] {
+        let mut textures = Textures::new();
+        let model = textures.add_model(near.clone().with_far(simple.clone(), distance));
+        let copy = Instance::new(model, Vec3::ZERO);
+        let mut frame = above(vec![Group::new(vec![copy])]);
+        let still = capture(&textures, &frame).expect("capture");
+        assert_eq!(at(&still, 40, 30)[2] > 128, is_simple);
+        scene(&mut frame).groups = vec![];
+        scene(&mut frame).moving = vec![copy];
+        assert_eq!(capture(&textures, &frame).expect("capture"), still);
+    }
+}
+
+#[test]
+fn sprites_are_drawn_over_the_scene_with_their_exact_colors() {
+    let mut textures = Textures::new();
+    let green = [10, 200, 30, 255];
+    let square = Image { size: Size { width: 8, height: 8 }, pixels: green.repeat(64) };
+    let square = textures.add(square);
+    let mut models = Model::from_glb(&glb(&[("floor", 40.0, GRAY)], None)).expect("models");
+    let floor = textures.add_model(models.remove("floor").expect("a model"));
+    let frame = Frame {
+        sprites: vec![Sprite::new(square, Vec2::new(-20.0, 0.0))],
+        unlit: vec![Sprite::new(square, Vec2::new(20.0, 0.0))],
+        ..above(vec![Group::new(vec![Instance::new(floor, Vec3::ZERO)])])
+    };
+    let image = capture(&textures, &frame).expect("capture");
+    assert_eq!(at(&image, 20, 30), green[..3]);
+    assert_eq!(at(&image, 60, 30), green[..3]);
+    assert!(at(&image, 40, 30)[0] > 180);
+}
+
+#[test]
+fn what_is_far_fades_into_the_background() {
+    let mut textures = Textures::new();
+    let mut models = Model::from_glb(&glb(&[("floor", 10.0, GRAY)], None)).expect("models");
+    let floor = textures.add_model(models.remove("floor").expect("a model"));
+    let mut frame = above(vec![Group::new(vec![Instance::new(floor, Vec3::ZERO)])]);
+    scene(&mut frame).view_distance = 101.0;
+    let image = capture(&textures, &frame).expect("capture");
+    assert!(close(at(&image, 40, 30), [SKY.r, SKY.g, SKY.b]), "{:?}", at(&image, 40, 30));
+}
+
+#[test]
+fn wrong_models_and_frames_are_errors() {
+    let model = |bytes: &[u8]| Model::from_glb(bytes);
+    assert!(matches!(model(b"not a model"), Err(RenderError::Model(_))));
+    let good = glb(&[("floor", 1.0, GRAY)], None);
+    assert!(matches!(model(&good[..good.len() - 20]), Err(RenderError::Model(_))));
+    let twice = glb(&[("floor", 1.0, GRAY), ("floor", 1.0, GRAY)], None);
+    assert!(model(&twice).expect_err("same name").to_string().contains("`floor`"));
+
+    // Three pixels wide: the smaller versions of the image cannot be made.
+    let odd = Image { size: Size { width: 3, height: 3 }, pixels: vec![255; 36] };
+    let odd = glb(&[("floor", 1.0, GRAY)], Some(&odd.to_png().expect("png")));
+    let mut textures = Textures::new();
+    let floor = textures.add_model(model(&odd).expect("models").remove("floor").expect("a model"));
+    let frame = above(vec![Group::new(vec![Instance::new(floor, Vec3::ZERO)])]);
+    let result = capture(&textures, &frame);
+    assert!(matches!(result, Err(RenderError::InvalidModelImage { width: 3, height: 3, .. })));
+    assert!(matches!(capture(&Textures::new(), &frame), Err(RenderError::SceneWithoutModels)));
+
+    let mut one = Textures::new();
+    one.add_model(model(&good).expect("models").remove("floor").expect("a model"));
+    let mut two = one.clone();
+    let second = two.add_model(model(&good).expect("models").remove("floor").expect("a model"));
+    let copy = Instance::new(second, Vec3::ZERO);
+    let unknown = above(vec![Group::new(vec![copy])]);
+    let expected =
+        |result| matches!(result, Err(RenderError::UnknownModel { index: 1, loaded: 1 }));
+    assert!(expected(capture(&one, &unknown)));
+    let mut moving = above(vec![]);
+    scene(&mut moving).moving = vec![copy];
+    assert!(expected(capture(&one, &moving)));
+
+    let light =
+        Light { position: Vec2::ZERO, height: 1.0, radius: 1.0, color: WHITE, intensity: 1.0 };
+    let lit = Frame { lighting: Some(Lighting::new(BLACK, vec![light])), ..above(vec![]) };
+    assert!(matches!(capture(&one, &lit), Err(RenderError::LightingOverScene)));
+}

@@ -1,6 +1,6 @@
 use glam::Vec2;
 
-use crate::{Camera, TextureId};
+use crate::{Camera, Instance, Scene, TextureId};
 
 /// A color as written in an image editor: sRGB, 8 bits per channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,11 +61,12 @@ pub struct Tag {
     pub id: u32,
 }
 
-/// The sprite under a point of the screen.
+/// What is under a point of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picked {
     pub tag: Tag,
-    /// The center of the sprite, in world units.
+    /// The center of the sprite, in world units. Of a copy in 3D, the center of what it covers on
+    /// the screen, in the units of [`Frame::camera`].
     pub position: Vec2,
     /// The size of the rectangle that contains the sprite, turned as it is, in world units.
     pub size: Vec2,
@@ -75,10 +76,14 @@ pub struct Picked {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub clear_color: Color,
+    /// Of the sprites. A scene has its own.
     pub camera: Camera,
+    /// What is in 3D, under every sprite.
+    pub scene: Option<Scene>,
     /// Drawn in order: the last one ends on top.
     pub sprites: Vec<Sprite>,
-    /// How dark it is and what shines. Without it, every sprite shows its own colors.
+    /// How dark it is and what shines. Without it, every sprite shows its own colors. It is only for
+    /// 2D: with a scene it is an error.
     pub lighting: Option<Lighting>,
     /// Drawn over everything else, with their own colors also in the dark: texts, flames.
     pub unlit: Vec<Sprite>,
@@ -87,7 +92,15 @@ pub struct Frame {
 impl Frame {
     /// Without lights.
     pub const fn new(clear_color: Color, camera: Camera, sprites: Vec<Sprite>) -> Self {
-        Self { clear_color, camera, sprites, lighting: None, unlit: vec![] }
+        Self { clear_color, camera, scene: None, sprites, lighting: None, unlit: vec![] }
+    }
+
+    /// What a copy of the scene covers on the screen, as if it was a sprite.
+    pub(crate) fn outline(&self, instance: &Instance, viewport: Size) -> Option<Picked> {
+        let corners = instance.on_screen(&self.scene.as_ref()?.camera, viewport)?;
+        let [low, high] = corners.map(|corner| self.camera.to_world(corner, viewport));
+        let (position, size) = ((low + high) / 2.0, (high - low).abs());
+        Some(Picked { tag: instance.tag?, position, size })
     }
 
     /// From the top one to the lowest one.

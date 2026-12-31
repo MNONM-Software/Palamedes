@@ -27,6 +27,8 @@ pub struct Mouse {
     held: HashSet<MouseButton>,
     /// Pressed since the last tick, even if already released.
     pressed: HashSet<MouseButton>,
+    /// Since the last tick.
+    scrolled: f32,
 }
 
 impl Mouse {
@@ -44,6 +46,16 @@ impl Mouse {
     /// True only in the first tick after pressing the button.
     pub fn was_pressed(&self, button: MouseButton) -> bool {
         self.pressed.contains(&button)
+    }
+
+    /// How many steps the wheel turned since the last tick. Away from the player is positive. A
+    /// touchpad gives parts of a step.
+    pub fn scrolled(&self) -> f32 {
+        self.scrolled
+    }
+
+    pub(crate) fn scroll(&mut self, steps: f32) {
+        self.scrolled += steps;
     }
 
     pub(crate) fn move_to(&mut self, position: Vec2) {
@@ -66,6 +78,7 @@ impl Mouse {
 
     pub(crate) fn end_tick(&mut self) {
         self.pressed.clear();
+        self.scrolled = 0.0;
     }
 }
 
@@ -82,6 +95,16 @@ mod tests {
         assert!(!mouse.was_pressed(MouseButton::Right));
         mouse.end_tick();
         assert!(!mouse.is_down(MouseButton::Left) && !mouse.was_pressed(MouseButton::Left));
+    }
+
+    #[test]
+    fn the_wheel_adds_up_until_the_tick() {
+        let mut mouse = Mouse::default();
+        mouse.scroll(1.0);
+        mouse.scroll(0.5);
+        assert_eq!(mouse.scrolled(), 1.5);
+        mouse.end_tick();
+        assert_eq!(mouse.scrolled(), 0.0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use crate::{RenderError, Size};
+use crate::{Model, ModelId, RenderError, Size};
 
 /// An image in memory: RGBA, 8 bits per channel, rows from top to bottom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,12 +50,13 @@ impl Image {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextureId(pub(crate) usize);
 
-/// The images a game draws. They wait here until the GPU is ready, and are uploaded once.
+/// The images and the 3D models a game draws. They wait here until the GPU is ready, and are uploaded once.
 #[derive(Clone, Debug, Default)]
 pub struct Textures {
     pub(crate) images: Vec<Image>,
     /// One for each image. `None` is flat.
     pub(crate) reliefs: Vec<Option<Image>>,
+    pub(crate) models: Vec<Model>,
 }
 
 impl Textures {
@@ -72,6 +73,13 @@ impl Textures {
     /// -1 to 1 as `128 + 127 * value`. Flat is `(128, 128, 255)`.
     pub fn add_with_relief(&mut self, image: Image, relief: Image) -> TextureId {
         self.push(image, Some(relief))
+    }
+
+    /// The images of a model do not take room from the ones of the sprites.
+    pub fn add_model(&mut self, model: Model) -> ModelId {
+        let bounds = model.bounds();
+        self.models.push(model);
+        ModelId { index: self.models.len() - 1, bounds }
     }
 
     fn push(&mut self, image: Image, relief: Option<Image>) -> TextureId {

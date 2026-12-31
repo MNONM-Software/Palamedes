@@ -179,14 +179,23 @@ impl WindowRenderer {
         }
     }
 
-    /// The top sprite with a tag at `point`, in physical pixels from the top left corner.
+    /// The top sprite with a tag at `point`, in physical pixels from the top left corner. Under the
+    /// sprites, the closest copy of the scene.
     pub fn pick(&self, frame: &Frame, point: Vec2) -> Option<Picked> {
-        self.renderer.sprites.pick(frame, point, self.size())
+        let size = self.size();
+        self.renderer.sprites.pick(frame, point, size).or_else(|| {
+            let scene = frame.scene.as_ref()?;
+            let (_, instance) = scene.picked(scene.camera.ray(point, size))?;
+            frame.outline(instance, size)
+        })
     }
 
     /// Where the object with this tag is. If it has several sprites, the top one.
     pub fn find(&self, frame: &Frame, tag: Tag) -> Option<Picked> {
-        self.renderer.sprites.find(frame, tag)
+        self.renderer
+            .sprites
+            .find(frame, tag)
+            .or_else(|| frame.outline(frame.scene.as_ref()?.tagged(tag)?, self.size()))
     }
 
     /// The size frames are drawn at.

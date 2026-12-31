@@ -28,6 +28,18 @@ pub enum RenderError {
     AtlasFull { images: usize, max: u32 },
     /// A sprite uses a texture that was not given to the renderer.
     UnknownTexture { index: usize, loaded: usize },
+    /// The bytes are not a 3D model we can read.
+    Model(String),
+    /// An image cannot be used on a 3D model.
+    InvalidModelImage { width: u32, height: u32, max: u32 },
+    /// The 3D models use too many different images.
+    TooManyModelImages { images: usize, max: usize },
+    /// A scene uses a model that was not given to the renderer.
+    UnknownModel { index: usize, loaded: usize },
+    /// A frame has a 3D scene, and there are no models.
+    SceneWithoutModels,
+    /// A frame has a 3D scene and 2D lights.
+    LightingOverScene,
     /// The image could not be encoded as PNG.
     Encode(String),
 }
@@ -79,6 +91,36 @@ impl fmt::Display for RenderError {
                 f,
                 "A sprite uses texture {index}, but only {loaded} were loaded. Add the image to \
                  the same `Textures` given to the engine"
+            ),
+            Self::Model(cause) => write!(
+                f,
+                "Cannot read the 3D model: {cause}. Export it again as `.glb`, with normals, UV and \
+                 PNG images"
+            ),
+            Self::InvalidModelImage { width, height, max } => write!(
+                f,
+                "A 3D model has a {width}x{height} image: both sides must be the same power of two, \
+                 up to {max}"
+            ),
+            Self::TooManyModelImages { images, max } => write!(
+                f,
+                "The 3D models use {images} different images, and the most is {max}. Share images \
+                 between models"
+            ),
+            Self::UnknownModel { index, loaded } => write!(
+                f,
+                "A scene uses model {index}, but only {loaded} were loaded. Add the model to the \
+                 same `Textures` given to the engine"
+            ),
+            Self::SceneWithoutModels => write!(
+                f,
+                "A frame has a `scene`, but no model was loaded. Add at least one with \
+                 `Textures::add_model`"
+            ),
+            Self::LightingOverScene => write!(
+                f,
+                "A frame has `scene` and `lighting`, and the lights are only for 2D. Use \
+                 `Scene::sun`, and leave `lighting` as `None`"
             ),
             Self::Encode(cause) => write!(f, "Cannot encode the image as PNG: {cause}"),
         }

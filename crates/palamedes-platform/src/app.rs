@@ -5,7 +5,7 @@ use palamedes_core::Vec2;
 use palamedes_render::{Frame, RenderError, Size, Textures, WindowRenderer};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, StartCause, WindowEvent};
+use winit::event::{ElementState, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Window, WindowAttributes, WindowId};
 
@@ -13,6 +13,9 @@ use crate::{FrameInfo, Key, Keyboard, Mouse, MouseButton, PlatformError, WindowC
 
 /// How long to wait before trying again when the window cannot be drawn to.
 const RETRY: Duration = Duration::from_millis(100);
+
+/// Browsers and touchpads give the wheel in pixels. This many are one step, in logical pixels.
+const PIXELS_PER_STEP: f64 = 100.0;
 
 /// What runs inside the window.
 pub(crate) trait Host {
@@ -281,6 +284,16 @@ impl ApplicationHandler<GpuReady> for App {
                         ElementState::Released => self.mouse.release(button),
                     }
                 }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let steps = match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => lines,
+                    MouseScrollDelta::PixelDelta(pixels) => {
+                        let State::Ready { window, .. } = &self.state else { return };
+                        (pixels.to_logical::<f64>(window.scale_factor()).y / PIXELS_PER_STEP) as f32
+                    }
+                };
+                self.mouse.scroll(steps);
             }
             WindowEvent::Focused(false) => {
                 self.keyboard.release_all();
