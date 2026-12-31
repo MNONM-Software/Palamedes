@@ -1,0 +1,202 @@
+# Cómo se usa Palamedes
+
+Lo necesario para hacer un juego. Los ejemplos se compilan con cada versión del motor. Para más detalle, los comentarios
+del código de `palamedes-core`, `palamedes-platform` y `palamedes-render`, que cargo baja a `~/.cargo/git/checkouts/`.
+
+## Las piezas
+- **`sim` tiene las reglas.** Un tipo con todo el estado, que implementa `Simulation` y avanza con `step`, 60 veces por
+  segundo. La misma semilla y las mismas acciones dan siempre el mismo resultado.
+- **`app` tiene el resto.** Un tipo que implementa `Game`:
+  - `controls` convierte teclas y mouse en acciones, una vez por tick.
+  - `draw` convierte el estado en un `Frame`, una vez por frame. No cambia nada.
+  - `ticked` corre después de cada tick: ahí se disparan los sonidos.
+- **Las perillas (`Tuning`)** son los números de `assets/data/tuning.json`. En modo desarrollo se mueven con el juego
+  abierto.
+
+## Medidas
+X va a la derecha e Y hacia arriba. El centro del mundo es `(0, 0)`. Una unidad del mundo es un píxel del arte. Los ángulos
+van en radianes y crecen hacia la izquierda; con 0 se mira a la derecha.
+
+## Un tick, en orden
+Decidir, mover, detectar sin cambiar nada, aplicar, limpiar. Lo que nace o muere se marca durante el tick, y entra o sale
+de la lista recién en `clean`, una vez al final.
+
+```rust
+use palamedes_core::{Entities, Id, Interpolated, Vec2};
+
+struct Ghost {
+    position: Interpolated<Vec2>,
+    life: f32,
+}
+
+fn hurt(ghosts: &mut Entities<Ghost>, hits: Vec<Id<Ghost>>) -> u32 {
+    let mut defeated = 0;
+    for id in hits {
+        let Some(ghost) = ghosts.get_mut(id) else { continue };
+        ghost.life -= 10.0;
+        // `kill` es verdadero sólo la primera vez: dos golpes en un tick no son dos muertes.
+        if ghost.life <= 0.0 && ghosts.kill(id) {
+            defeated += 1;
+        }
+    }
+    ghosts.spawn(Ghost { position: Interpolated::new(Vec2::ZERO), life: 30.0 });
+    ghosts.clean();
+    defeated
+}
+```
+
+- **Referencias:** se guarda un `Id`, nunca un índice ni una referencia. Si la entidad murió, `get` da `None`.
+- **Tiempos:** se cuentan en ticks (`TICKS_PER_SECOND` es 60), nunca con el reloj del sistema, que además falla en web.
+- **Azar:** sólo con `Random`, guardado en el estado. Tiene `between`, `below`, `chance`, `unit` y `bits`.
+
+## Movimiento
+`Interpolated` guarda la posición del tick anterior y la actual, para que se vea fluido en cualquier monitor.
+
+```rust
+use palamedes_core::{Interpolated, TICKS_PER_SECOND, Vec2};
+
+fn walk(position: &mut Interpolated<Vec2>, direction: Vec2, speed: f32) {
+    position.start_tick(); // al empezar cada tick, también si no se mueve
+    // Normalizada: si no, en diagonal iría más rápido.
+    let step = direction.normalize_or_zero() * speed / TICKS_PER_SECOND as f32;
+    position.move_to(position.current() + step);
+}
+```
+
+Las reglas usan `current()` y el dibujo usa `at(alpha)`. Para un salto que no se tiene que ver en el medio,
+`teleport_to`.
+
+## Imágenes
+Todas se cargan antes de abrir la ventana, desde bytes: en web no hay archivos.
+
+```rust
+use palamedes_render::{Image, RenderError, TextureId, Textures};
+
+fn load(textures: &mut Textures, png: &[u8]) -> Result<TextureId, RenderError> {
+    Ok(textures.add(Image::from_png(png)?)) // png: include_bytes!("../../assets/sprites/ghost.png")
+}
+```
+
+Se dibujan al tamaño que tienen: para otro tamaño hace falta otra imagen. Entran todas juntas en una textura de 2048×2048.
+Antes de tener arte alcanza con formas hechas por código.
+
+## Textos
+Una `Font` es una tipografía con un tamaño y un color. Se carga con las imágenes, y cada texto son sprites.
+
+```rust
+use palamedes_render::{Color, Font, RenderError, Sprite, Textures, Vec2};
+
+fn load_fonts(textures: &mut Textures, ttf: &[u8]) -> Result<[Font; 2], RenderError> {
+    let white = Color::rgb(255, 255, 255);
+    Ok([
+        // La que trae el motor, pixelada: por 1, por 2, por 3...
+        Font::included(textures, 1, white)?,
+        // Cualquier TTF u OTF, con bordes suaves. ttf: include_bytes!("../../assets/fonts/title.ttf")
+        Font::smooth(textures, ttf, 32.0, white)?,
+    ])
+}
+
+fn sign(font: &Font, text: &str, center: Vec2) -> Vec<Sprite> {
+    let mut sprites = Vec::new();
+    // `wrap` corta entre palabras. Para una sola línea alcanza con `line` o `centered`.
+    for (row, line) in font.wrap(text, 200.0).iter().enumerate() {
+        let down = row as f32 * font.line_height();
+        sprites.extend(font.centered(line, center - Vec2::new(0.0, down)));
+    }
+    sprites
+}
+```
+
+- **Tipografías pixeladas propias:** `Font::pixel`, con el tamaño para el que se dibujó. En otro tamaño se deforman.
+- **Símbolos:** los de Europa occidental, con tildes y Ñ. Uno que falte se ve como un recuadro.
+- **Lugar:** cada letra es una imagen de la misma textura de 2048×2048. Cargar sólo los tamaños y colores que se usan.
+- **Nitidez:** el texto crece con el arte. Con un `min_visible_height` chico, los bordes suaves se ven pixelados.
+- Con luces, los textos van en `Frame::unlit`. Anotar cada tipografía en `CREDITOS.md`.
+
+## Dibujar
+```rust
+use palamedes_render::{Camera, Color, Frame, Light, Lighting, Sprite, TextureId, Vec2};
+
+fn draw(ghost: TextureId, letter: TextureId, player: Vec2, facing: Vec2) -> Frame {
+    // Se ven por lo menos 360 unidades de alto, y el arte crece de a números enteros.
+    let camera = Camera { center: player, min_visible_height: 360 };
+    // En orden: el último queda arriba. `tagged` permite señalarlo en modo desarrollo.
+    let sprites = vec![Sprite::new(ghost, player).rotated(facing.to_angle()).tagged("ghost", 0)];
+    let lamp = Light {
+        position: player,
+        height: 20.0,
+        radius: 120.0,
+        color: Color::rgb(255, 180, 90),
+        intensity: 1.2,
+    };
+    Frame {
+        // Opcional. Sin `lighting`, todo se ve con sus colores.
+        // `bloom` desparrama lo muy iluminado y `vignette` oscurece las esquinas. Con 0, nada.
+        lighting: Some(Lighting {
+            bloom: 0.5,
+            vignette: 0.4,
+            ..Lighting::new(Color::rgb(30, 34, 60), vec![lamp])
+        }),
+        // Encima de todo y sin oscurecerse: textos, carteles, fuego.
+        unlit: vec![Sprite::new(letter, player + Vec2::new(0.0, 30.0))],
+        ..Frame::new(Color::rgb(10, 10, 20), camera, sprites)
+    }
+}
+```
+
+`Camera::visible_size` dice cuánto se ve, para ubicar la interfaz en los bordes. `Textures::add_with_relief` suma un mapa de
+relieve, para que cada figura se ilumine del lado de la luz.
+
+## Teclado y mouse
+```rust
+use palamedes_core::Vec2;
+use palamedes_platform::{Key, Keyboard, Mouse, MouseButton};
+use palamedes_render::{Camera, Size};
+
+fn read(keyboard: &Keyboard, mouse: &Mouse, seen: Option<(Camera, Size)>) -> (bool, bool, Option<Vec2>) {
+    let runs = keyboard.is_down(Key::ShiftLeft); // mientras se mantiene
+    // Una vez por toque o por clic.
+    let delivers = keyboard.was_pressed(Key::Space) || mouse.was_pressed(MouseButton::Left);
+    // El lugar del mundo bajo el mouse, con la cámara y el tamaño del último `draw`.
+    let target = seen.zip(mouse.position()).map(|((camera, size), point)| camera.to_world(point, size));
+    (runs, delivers, target)
+}
+```
+
+## Sonidos
+El estado guarda la lista de lo que pasó en el tick, que se vacía al empezar cada `step`. `ticked` la traduce.
+
+```rust
+use palamedes_platform::{Audio, Sound};
+
+enum Event {
+    Step,
+    Caught,
+}
+
+fn play(events: &[Event], step: &Sound, caught: &Sound, audio: &mut Audio) {
+    for event in events {
+        match event {
+            Event::Step => audio.play(step, 0.4), // de 0 a 1
+            Event::Caught => audio.play(caught, 0.8),
+        }
+    }
+}
+```
+
+`Sound::from_wav` lee un WAV sin comprimir. El mismo sonido se oye una vez por frame y hasta cuatro a la vez. En web, el
+sonido arranca con la primera tecla.
+
+## Pantallas y pausa
+Inicio, partida, pausa y final son un `enum` en el estado. `step` mira en cuál está y avanza sólo lo que corresponde.
+
+## Comprobar sin jugar
+- **Tests en `sim`:** partidas enteras en milisegundos. Conviene probar cada regla, y que una partida grabada se repita
+  igual.
+- **`--capture 600 out.png`:** una imagen del tick 600, sin ventana. Mirarla después de cada cambio visual.
+- **Modo desarrollo (`--features dev`):** pausa, avance de a un tick, perillas y marcas. La tecla a la izquierda del 1 abre
+  las herramientas.
+
+## Lo que no hay
+Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick, música en bucle, guardar la partida, 3D ni
+multijugador. Lo que haga falta se resuelve en el juego, y se anota para proponerlo en el motor.

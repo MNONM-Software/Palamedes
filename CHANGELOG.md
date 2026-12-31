@@ -1,0 +1,119 @@
+# Changelog
+
+Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
+
+## 0.13.0 (31/12/2026)
+- `palamedes-render`: textos. `Font` carga cualquier TTF u OTF, o la tipografía pixelada que trae el motor, y convierte
+  cada texto en sprites. Mide, centra y corta en líneas.
+- La plantilla de `palamedes new` muestra cuántas monedas se juntaron.
+- `examples`: `text` y `lights`. El CI los abre en un navegador y los compara con la captura de PC.
+- Se sacó la feature `unbatched`, que servía sólo para medir.
+
+**Cómo migrar:** no hay que cambiar nada. Las letras propias de un juego siguen andando.
+
+## 0.12.0 (30/12/2026)
+- `palamedes-cli`: `palamedes publish` deja en `publish/` el juego listo para pasárselo a alguien: una página que se
+  abre con doble clic, un zip para sitios como itch.io, y los programas para Windows y Linux.
+
+**Cómo migrar:** no hay que cambiar nada en el juego. Instalar el `palamedes` de esta versión y tener Docker.
+
+## 0.11.1 (30/12/2026)
+- `palamedes-render`: las luces vuelven a andar en el navegador. Con la `0.11.0`, un juego con luces queda en negro.
+
+**Cómo migrar:** no hay que cambiar nada.
+
+## 0.11.0 (30/12/2026)
+- `palamedes-render`: `Lighting::bloom` desparrama alrededor lo que está muy iluminado, y `Lighting::vignette` oscurece
+  las esquinas. Lo que va en `Frame::unlit` no cambia.
+
+**Cómo migrar:** crear las luces con `Lighting::new(ambient, lights)`. Sin `bloom` ni `vignette`, todo se ve como antes.
+
+## 0.10.0 (30/12/2026)
+- `palamedes-platform`: botones del mouse. `Mouse::was_pressed` y `Mouse::is_down` reciben un `MouseButton`, igual que
+  las teclas. Con las herramientas de desarrollo abiertas, los clics seleccionan objetos y no llegan al juego.
+
+**Cómo migrar:** no hay que cambiar nada.
+
+## 0.9.0 (30/12/2026)
+- `palamedes-cli`: `palamedes new <nombre>` crea un juego chico que ya corre en PC y web, con la versión del motor
+  fijada. Si la carpeta ya existe, conserva lo que tiene. Con `--engine <carpeta>` usa una copia local del motor.
+- `agent/PALAMEDES.md`: cómo se usa el motor, para el agente. Viaja a cada juego nuevo, y sus ejemplos se compilan en
+  los tests.
+- `agent/skills/new-game`: entrevista opcional que arma los documentos de un juego.
+
+**Cómo migrar:** no hay que cambiar nada.
+
+## 0.8.0 (30/12/2026)
+- `palamedes-platform`: sonido. `Sound::from_wav` carga un WAV, y `Game::ticked`, que se llama después de cada
+  tick, recibe el `Audio` donde se reproduce. Si no hay placa de sonido, el juego sigue mudo. En web suena
+  desde la primera tecla o el primer clic.
+- `palamedes-core`: `Session::due` y `Session::tick`, para hacer algo después de cada tick.
+
+**Cómo migrar:** no hay que cambiar código. En Linux, instalar `libasound2-dev` para compilar.
+
+## 0.7.0 (30/12/2026)
+- `palamedes-platform`: `Mouse`, con el lugar de la ventana que señala el jugador.
+- `palamedes-render`: luces. `Frame::lighting` dice cuánta luz llega a todos lados y qué cosas alumbran, y
+  `Textures::add_with_relief` hace que cada figura se ilumine del lado de la luz. Lo que va en
+  `Frame::unlit` conserva sus colores en la oscuridad.
+
+**Cómo migrar:** agregar el parámetro `mouse: &Mouse` a `Game::controls`, después del teclado, y crear los
+`Frame` con `Frame::new(clear_color, camera, sprites)`. Sin `lighting`, todo se ve como antes.
+
+## 0.6.0 (30/12/2026)
+- `palamedes-core`: `Entities` e `Id`, el array de entidades por tipo, y `Random`, azar con semilla.
+- `palamedes-platform`: `Game::draw` recibe también las perillas.
+- `palamedes-render`: `Sprite::rotated` gira un sprite alrededor de su centro, sin salirse de la grilla del
+  pixel art.
+
+**Cómo migrar:** agregar el parámetro `tuning` a `Game::draw`, después de la simulación.
+
+## 0.5.0 (30/12/2026)
+- `palamedes-dev`: herramientas encima del juego para pausar, avanzar de a un tick, señalar un objeto,
+  mover perillas y ver el estado. Se activan con la feature `dev` de `palamedes-platform`.
+- `palamedes-core`: perillas (`Simulation::Tuning`), pausa y avance de a un tick en `Session`.
+- `palamedes-render`: `Sprite::new` y `Sprite::tagged`, para poder señalar objetos.
+- `palamedes-cli`: el programa `palamedes`. `palamedes dev` guarda perillas, valores fijados y marcas;
+  `palamedes mcp` le da al agente la selección, el estado, las perillas, las marcas, la pausa, el avance y
+  la captura; `palamedes check` verifica los valores fijados.
+- `palamedes-platform`: `Game::tuning_file` dice en qué JSON se guardan las perillas. En modo desarrollo se
+  graba siempre la partida, para las marcas.
+- Hace falta Rust 1.95 o superior.
+
+**Cómo migrar:**
+- `Sprite { texture, position }` pasa a ser `Sprite::new(texture, position)`.
+- `Simulation` pide un tipo `Tuning`, y `step` lo recibe como segundo parámetro. Si el juego no tiene
+  valores para ajustar, usar `type Tuning = ();`.
+- `Session::new` y `Session::recorded` reciben también las perillas.
+- Las partidas grabadas con la `0.4.0` no se pueden abrir: hay que grabarlas de nuevo.
+
+## 0.4.0 (30/12/2026)
+- `palamedes-core`: ticks fijos, `Simulation`, `Interpolated`, `Session` y `Recording`.
+- `palamedes-platform`: `run_game`, el trait `Game` y el teclado.
+- `examples`: `character`, que graba y repite partidas.
+- Los errores muestran su mensaje completo también cuando `main` termina con uno.
+
+**Cómo migrar:** no hay que cambiar nada. `run` sigue igual, para lo que sólo dibuja.
+
+## 0.3.0 (30/12/2026)
+- Todos los sprites de un frame se dibujan con una sola orden, desde un atlas que arma el motor.
+- `run` llama a una función en cada frame, con `FrameInfo`.
+- `Camera::visible_size`.
+- `examples`: `many_sprites`, con 10.000 sprites y un contador de frames.
+
+**Cómo migrar:** en `run`, cambiar `frame` por `move |_| frame.clone()`, o por una función que arme el
+frame. Las imágenes tienen que entrar juntas en una textura de 2048×2048.
+
+## 0.2.0 (30/12/2026)
+- Sprites con textura y transparencia, y cámara con zoom entero.
+- `Image::from_png`.
+- `examples`: `sprite`.
+- Corregido: en web, el fondo titilaba al cambiar el tamaño de la ventana.
+
+**Cómo migrar:** `run` y `save_capture` reciben las imágenes (`Textures::new()` si no hay), y `Frame`
+suma `camera` y `sprites`.
+
+## 0.1.0 (30/12/2026)
+- `palamedes-render`: dibuja un color de fondo en una ventana o en una imagen en memoria.
+- `palamedes-platform`: ventana y loop de eventos en PC y web, y captura a PNG sin ventana.
+- `examples`: `clear_color`.

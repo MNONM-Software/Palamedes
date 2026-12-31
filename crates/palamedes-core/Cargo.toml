@@ -1,0 +1,16 @@
+[package]
+name = "palamedes-core"
+description = "Palamedes core: fixed ticks, interpolation and recordings, without GPU or window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,9 @@
+/target
+dist/
+.env
+.env.*
+!.env.example
+
+# What the examples leave when they are played: recordings and marks.
+/marks/
+/partida.json

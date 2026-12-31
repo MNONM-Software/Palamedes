@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples"]
+
+[workspace.package]
+version = "0.13.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Every third-party version is pinned here. Each one is used by a single engine crate.
+[workspace.dependencies]
+palamedes-core = { path = "crates/palamedes-core" }
+palamedes-dev = { path = "crates/palamedes-dev", default-features = false }
+palamedes-render = { path = "crates/palamedes-render" }
+palamedes-platform = { path = "crates/palamedes-platform" }
+
+# palamedes-core. The first patched version for the advisories in docs/SECURITY-BASELINE.md.
+serde = { version = "1.0.230", features = ["derive"] }
+# `preserve_order` keeps the fields of the data files where the person who wrote them put them.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
+
+# Shared by core and render. `libm` gives the same results on PC and web.
+glam = { version = "=0.34.4", features = ["libm", "serde"] }
+
+# palamedes-render. The wgpu version is the one egui asks for (GENESIS.md, section 2).
+wgpu = { version = "=30.0.2", features = ["webgl"] }
+png = "0.18.1"
+# To draw the letters of a font. The version that winit already uses on Linux.
+ab_glyph = { version = "=0.2.33", default-features = false, features = ["std"] }
+
+# palamedes-platform
+winit = "=0.30.13"
+web-time = "1.1.0"
+pollster = "1.0.3"
+wasm-bindgen-futures = "0.4.81"
+console_error_panic_hook = "0.1.7"
+# Only WAV without compression: every other format makes the web build larger.
+kira = { version = "=0.12.6", default-features = false, features = ["cpal", "pcm", "wav"] }
+
+# palamedes-dev. Never part of a published game. The two connectors have the same version as egui.
+egui = { version = "=0.38.1", default-features = false, features = ["default_fonts"] }
+egui-wgpu = { version = "=0.38.1", default-features = false }
+egui-winit = { version = "=0.38.1", default-features = false }
+# Also used by palamedes-cli, to talk to its own server.
+ewebsock = "=0.8.0"
+
+# palamedes-cli. Never part of a game. Without `chrono`, which has an open advisory
+# (RUSTSEC-2026-0543).
+rmcp = { version = "=3.17.1", default-features = false, features = ["macros", "server", "transport-io"] }
+tokio = { version = "1.55.1", features = ["macros", "net", "rt", "sync", "time"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# The debug information of the dependencies makes the web build several times larger and slower.
+[profile.dev.package."*"]
+debug = false

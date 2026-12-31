@@ -1,0 +1,25 @@
+[package]
+name = "palamedes-render"
+description = "Palamedes rendering: GPU access, frames and captures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# The font in `assets` has its own license.
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+wgpu.workspace = true
+png.workspace = true
+ab_glyph.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster.workspace = true
+
+[features]
+# Lets palamedes-dev draw over the frame. The only place where this crate shows `wgpu` types.
+overlay = []
+
+[lints]
+workspace = true

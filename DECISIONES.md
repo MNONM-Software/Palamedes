@@ -1,0 +1,220 @@
+# Decisiones
+
+Cambios de arquitectura del motor, con fecha, motivo y alternativa descartada. El detalle de cómo
+funciona cada parte está en `docs/ARQUITECTURA.md`.
+
+## 31/12/2026
+
+### El motor es público, en un repo nuevo que empieza en la `0.13.0`
+- **Motivo:** los juegos lo instalan sin credenciales, y otros pueden leerlo y usarlo. No hay soporte ni promesa de
+  estabilidad.
+- Las versiones anteriores quedan en el repo privado de antes.
+- **Elegido por MNONM.** **Descartado:** abrir el repo de antes, con todo su historial.
+
+### El motor lleva licencia `MIT OR Apache-2.0`
+- **Motivo:** es lo habitual en Rust, y permite usarlo en cualquier juego, también comercial.
+- El logo queda afuera, con los derechos reservados, porque es la identidad del proyecto.
+- **Elegido por MNONM.** **Descartado:** sólo MIT, que no dice nada de patentes, y sólo Apache 2.0, que no se puede combinar con GPLv2.
+
+## 30/12/2026
+
+### El 3D sigue usando sólo WebGL2 en web
+- **Motivo:** alcanza para muchas copias de pocos modelos, con profundidad y una luz, y hay un solo camino que probar.
+- **Elegido por MNONM.** **Descartado:** WebGPU, que permite calcular en la placa pero obliga a mantener dos caminos.
+
+### La luz del 3D se calcula en espacio lineal, y el 2D queda como está
+- La escena 3D se convierte a sRGB al final, y el 2D se dibuja encima.
+- **Elegido por MNONM.** **Descartado:** pasar todo a lineal, que cambia cómo se ven los juegos ya hechos.
+
+### Los modelos 3D son glTF (`.glb`), con el crate `gltf`
+- Primero sólo modelos quietos. El crate se suma cuando el juego lo use.
+- **Elegido por MNONM.** **Descartado:** OBJ, que es más simple pero no trae animaciones.
+
+### El primer juego 3D es un city builder
+- **Motivo:** casi todo está quieto y en grilla, así que no pide animación de personajes ni física.
+- **Elegido por MNONM.** **Descartado:** `arena` en 3D, que aísla mejor las fallas del render pero rehace un juego congelado.
+
+### Escenas, transiciones y triggers nacen en el juego
+- Pasan al motor cuando un segundo juego los necesite.
+- **Elegido por MNONM.** **Descartado:** ponerlos ya en el motor, que es diseñarlos sin saber qué hace falta.
+
+### El hito 9 se cierra con una salvedad
+- El agente leyó también el código de `arena`, así que se midió la velocidad y no si la guía alcanza sola.
+- **Elegido por MNONM:** el agente del próximo juego usa sólo la guía, sin mirar los juegos anteriores.
+
+### Los lugares de las entidades muertas se reusan, y nadie cambia de lugar
+- **Motivo:** encontrar a una entidad por su ID es directo, y el orden no cambia cuando otra muere.
+- **Descartado:** mover la última al hueco (recorre más rápido, pero cambia el orden y necesita otra
+  tabla).
+
+### El azar usa PCG32, escrito en el motor
+- **Motivo:** es corto, conocido y da lo mismo en PC y web. Su estado se guarda con la partida.
+- **Descartado:** sumar una librería.
+
+### Un solo servidor local, que abre la persona o el agente
+- **Motivo:** quien no usa la consola no tiene que abrir nada, y se puede guardar sin el agente. Varias
+  sesiones comparten el mismo servidor.
+- **Descartado:** que cada sesión del agente fuera su propio servidor (chocarían entre sí).
+
+### MCP por entrada y salida estándar, no por HTTP
+- **Motivo:** Claude Code abre el programa solo, y el servidor local habla un único protocolo.
+- **Descartado:** publicar MCP por HTTP (obliga a tener el servidor abierto antes que Claude Code).
+
+### El protocolo vive en `palamedes-dev`, sin las herramientas
+- **Motivo:** el juego y el programa comparten los mismos tipos, y `palamedes-cli` no compila `wgpu` ni
+  `egui`. Las herramientas quedan detrás de la feature `tools`.
+- **Descartado:** un crate aparte sólo para el protocolo.
+
+### Las perillas se guardan con un botón
+- **Motivo:** probar un valor no pisa el que ya andaba.
+- **Descartado:** guardar al soltar la perilla.
+
+### Una marca guarda la partida desde el inicio
+- **Motivo:** se puede repetir hasta el momento exacto.
+- **Descartado:** guardar sólo los últimos segundos (puede faltar la causa).
+
+### Se suman `ewebsock`, `rmcp`, `tokio` y `axum`
+- **Motivo:** WebSocket igual en PC y web, y el SDK oficial de MCP. Un juego publicado no incluye ninguna.
+- `rmcp` va sin `chrono`, que tiene un aviso de seguridad abierto (RUSTSEC-2026-0543).
+- `serde_json` suma `preserve_order`, para no reordenar los archivos de datos al guardar.
+
+### Las herramientas de desarrollo van encima del juego, en su misma ventana
+- **Motivo:** funciona igual en PC y web, y el juego se ve a su tamaño real.
+- **Descartado:** el juego en un sector, al estilo Unity (se ve más chico y cambia cuánto mundo entra), y
+  ventanas aparte (en la web es bastante más trabajo).
+
+### Los cambios de perillas se graban con su tick
+- **Motivo:** la repetición da lo mismo aunque se ajusten valores mientras se juega.
+- **Descartado:** cortar la grabación al mover una perilla.
+
+### Se suman `egui-wgpu` y `egui-winit`
+- **Motivo:** son los conectores oficiales de `egui`, y usan las mismas versiones de `wgpu` y `winit`. Sólo
+  entran con la feature `dev`.
+- **Descartado:** escribirlos nosotros.
+
+### El inspector de estado usa el JSON del estado, sin `bevy_reflect`
+- **Motivo:** todo estado ya se puede convertir a JSON para grabar partidas.
+
+### El motor se desarrolla en el servidor, y los juegos en la PC de MNONM
+- **Motivo:** el agente tiene que estar en la misma máquina que el juego para leer lo que MNONM señala.
+- **Más adelante:** ver si el agente del servidor puede trabajar en la PC por SSH.
+
+### Una partida grabada guarda una foto del estado por segundo
+- **Motivo:** dice cuándo se desvió una repetición, no sólo que terminó distinto.
+- **Descartado:** guardar sólo el estado inicial y las acciones.
+
+### Los arrays con IDs y el azar con semilla esperan al hito 6
+- **Motivo:** con un solo personaje nadie los usa. Nacen con los enemigos de `arena`.
+
+### La simulación recibe acciones, no teclas
+- **Motivo:** cualquier origen (teclado, joystick, agente) produce lo mismo, y las partidas grabadas no
+  dependen de los controles.
+- **Descartado:** pasar las teclas crudas, que ata la lógica al teclado.
+
+### El motor arma el atlas al arrancar
+- **Motivo:** agregar un sprite es agregar un archivo, sin pasos que puedan quedar desactualizados.
+- **Descartado:** una herramienta que lo arme antes de compilar. Se puede sumar sin cambiar los juegos.
+
+### `run` recibe una función por frame, no un frame fijo
+- **Motivo:** hace falta para que algo se mueva, y el loop fijo del hito 4 se apoya en ella.
+
+### El contador de frames vive en los ejemplos
+- **Motivo:** es una herramienta de desarrollo. El motor tendrá su panel con `egui` en el hito 5.
+
+### Se sacó la feature `unbatched`
+- Dibujaba un sprite por orden, sólo para medir cuánto ahorra agrupar. El resultado está en `docs/MEDICIONES.md`.
+
+### Los textos son del motor, y las letras salen del TTF
+- **Motivo:** los dos juegos escribieron sus letras, y agregar una tipografía tiene que ser copiar un archivo.
+- **Elegido por MNONM.** **Descartado:** una imagen por tipografía y tamaño, que hay que volver a generar cada vez.
+- **`ab_glyph`:** trae menos librerías que `fontdue`, pesa casi lo mismo en la web (unos 57 KB) y `winit` ya la usa en Linux.
+- **Jersey 10 viene incluida,** con licencia SIL Open Font 1.1.
+
+### El CI abre la web y la compara con la captura de PC
+- **Motivo:** la 0.11.0 compilaba bien y se veía negra en el navegador.
+- **Descartado:** fallar sólo si la imagen es negra, que deja pasar otros errores.
+
+### El pixel art se dibuja directo, ya ampliado
+- **Motivo:** el movimiento avanza de a un píxel real, que es lo que aprovecha la interpolación.
+- **Descartado:** dibujar en una imagen chica y estirarla entera.
+
+### El juego entrega todas las imágenes antes de abrir la ventana
+- Se juntan en `Textures`, y el motor las sube cuando la GPU está lista.
+- **Motivo:** el juego no tiene que saber que en web la GPU tarda en responder.
+- **Se revisa** cuando haya carga de assets por HTTP o un juego necesite sumar imágenes en marcha.
+
+## 29/12/2026
+
+### Claude escribe todo el código y MNONM define la arquitectura
+- **Motivo:** a MNONM le interesa definir cómo funciona el motor por dentro, no escribirlo a mano.
+- **Descartado:** el reparto original, con `palamedes-core` y el render escritos por MNONM.
+
+### Entidades en arrays por tipo, con enganches de un solo nivel
+- **Motivo:** es simple, y el estado es fácil de leer, guardar y comparar.
+- **Descartado:** ECS (maquinaria sin uso en `arena`) y árbol de objetos.
+
+### Todo nace y muere al final del tick
+- **Motivo:** el resultado no depende del orden en que se recorren las entidades.
+- **Descartado:** borrar en el momento.
+
+### Interpolar al dibujar, con `move_to` y `teleport_to`
+- **Motivo:** movimiento fluido a cualquier frecuencia. El umbral de distancia sólo avisa.
+- **Descartado:** dibujar el último tick, y decidir la interpolación por distancia.
+
+### El render dibuja sobre un destino, sin saber cuál es
+- **Motivo:** la captura y la ventana usan el mismo código.
+- **Descartado:** un camino aparte para capturas.
+
+### Los colores pasan a la pantalla sin convertirse
+- La ventana y la captura usan formatos de 8 bits que no son sRGB: `rgb(38, 70, 83)` da esos bytes
+  exactos en PC y web.
+- **Motivo:** es lo que se espera en pixel art, y evita diferencias entre plataformas.
+- **Costo:** las transparencias se mezclan en sRGB, y la luz del 3D necesita espacio lineal. Se revisa
+  al empezar el 3D.
+
+### Las luces 2D entran antes que el 3D
+- **Motivo:** las pide `arena`, que se ve oscuro y con antorchas. El génesis las dejaba para un juego 3D.
+- **Elegido por MNONM:** un mapa de luz con relieve en los sprites.
+- **Descartado:** el mapa de luz sin relieve, y calcular las luces en el shader de sprites, que pone un tope de
+  luces por frame.
+- **Costo:** se multiplica en sRGB, sin espacio lineal. En pixel art se ve bien, y evita convertir colores.
+
+### El resplandor y las esquinas oscuras son parte de la luz
+- **Motivo:** los pide `ludo-magic-survivors`. Aprobado por MNONM.
+- `Lighting` tiene dos números, `bloom` y `vignette`. No tocan `Frame::unlit`, para que los textos sigan nítidos.
+- **Descartado:** que cada juego traiga sus shaders. Los juegos verían WGSL, y habría que probar cada uno en web.
+- **Costo:** con `bloom` hay tres pasos más por frame, sobre una textura chica.
+
+### El sonido sale de una lista de eventos de cada tick
+- La simulación deja en su estado lo que pasó en el tick, y `Game::ticked` lo traduce a sonidos.
+- **Motivo:** no se pierde nada aunque un frame junte varios ticks o pasen dos cosas a la vez. `sim` sigue sin
+  saber que hay sonido.
+- **Elegido por MNONM.** **Descartado:** comparar el estado de antes con el de ahora y deducir qué pasó.
+- **`kira`, sólo con WAV sin comprimir:** los otros formatos agrandan la versión web.
+- **El mismo sonido, una vez por frame y hasta cuatro a la vez:** más sólo suman volumen.
+
+### Un juego nace con `palamedes new`, desde una plantilla que ya corre
+- **Motivo:** el agente arranca con algo que funciona, y el tiempo del hito 9 mide hacer el juego, no armar carpetas.
+- **Elegido por MNONM:** no depende del skill `new-game`, que es una ayuda aparte para armar la idea.
+- **Descartado:** una carpeta para copiar a mano, y partir de `arena`, que arrastra reglas de otro juego.
+- **El CI crea un juego y lo compila,** para que la plantilla no quede vieja.
+
+### `palamedes publish` compila para Windows y Linux en un contenedor
+- **Motivo:** un programa de Linux sólo abre en sistemas tan nuevos como el que lo compiló, así que se compila en uno
+  viejo (Ubuntu 22.04). El mismo contenedor trae MinGW, y no hay que instalarlo en la PC.
+- **Cómo:** usa el Rust de la PC. El contenedor no tiene red ni credenciales, y sólo puede escribir en `target/publish`.
+- **Descartado:** compilar directo en la PC, y GitHub Actions (hay que subir el código, y gasta minutos del plan).
+
+### La página que se abre con doble clic lleva todo adentro
+- **Motivo:** el navegador no deja que una página abierta desde el disco lea otros archivos.
+- **Costo:** pesa un tercio más que sus partes, y depende de cómo escribe `wasm-bindgen`. Si cambia, da un error en
+  lugar de una página que no anda.
+- **Descartado:** sumar librerías para base64 y zip (lo primero es corto, y lo segundo lo hace el programa `zip`).
+
+### En web se usa sólo WebGL2
+- **Motivo:** todos los navegadores pasan por el mismo camino. Coincide con los límites del génesis.
+- **Descartado:** WebGPU cuando esté disponible.
+
+### Crates aprobados fuera de la lista del génesis
+- `pollster`, `wasm-bindgen-futures`, `console_error_panic_hook` y `png`. También se aprobaron
+  `wasm-bindgen` y `web-sys`, que por ahora no hizo falta declarar.

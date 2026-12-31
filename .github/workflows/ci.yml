@@ -1,0 +1,51 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install stable --profile default --target wasm32-unknown-unknown
+      - run: rustup default stable
+      # Software Vulkan driver: the capture tests need no graphics card. `libasound2-dev`: sound.
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libasound2-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace
+      # The examples of the guide for the agent are part of the tests above. This is the game it starts from.
+      - name: Create a game, and check it
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          engine="$PWD"
+          cd "$RUNNER_TEMP"
+          cargo run --locked --manifest-path "$engine/Cargo.toml" -p palamedes-cli -- new new-game --engine "$engine"
+          cd new-game
+          cargo fmt -p new-game -p new-game-sim --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+          cargo clippy -p new-game --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --locked -p examples --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --locked -p examples --features dev --target wasm32-unknown-unknown -- -D warnings
+  # Compiling for the web is not enough: it has to look the same as on PC.
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+      - run: rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libasound2-dev
+      - name: Install trunk
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/trunk.tgz" https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-unknown-linux-gnu.tar.gz
+          echo "755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797  $RUNNER_TEMP/trunk.tgz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/bin" && tar xzf "$RUNNER_TEMP/trunk.tgz" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Chrome comes with the machine.
+      - run: tools/check_web.sh

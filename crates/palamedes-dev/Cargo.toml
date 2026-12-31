@@ -1,0 +1,36 @@
+[package]
+name = "palamedes-dev"
+description = "Palamedes development mode: tools drawn over the running game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+egui-winit = { workspace = true, optional = true }
+ewebsock = { workspace = true, optional = true }
+palamedes-core = { workspace = true, optional = true }
+palamedes-render = { workspace = true, features = ["overlay"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+winit = { workspace = true, optional = true }
+
+[features]
+default = ["tools"]
+# The tools themselves. Without them only the protocol is left, which is what `palamedes-cli` needs:
+# it must not compile a renderer to serve files.
+tools = [
+    "dep:egui",
+    "dep:egui-wgpu",
+    "dep:egui-winit",
+    "dep:ewebsock",
+    "dep:palamedes-core",
+    "dep:palamedes-render",
+    "dep:winit",
+]
+
+[lints]
+workspace = true
