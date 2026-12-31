@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use crate::{Model, ModelId, RenderError, Size};
+use crate::{Material, MaterialId, Model, ModelId, RenderError, Size};
 
 /// An image in memory: RGBA, 8 bits per channel, rows from top to bottom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +57,7 @@ pub struct Textures {
     /// One for each image. `None` is flat.
     pub(crate) reliefs: Vec<Option<Image>>,
     pub(crate) models: Vec<Model>,
+    pub(crate) materials: Vec<Material>,
 }
 
 impl Textures {
@@ -80,6 +81,12 @@ impl Textures {
         let bounds = model.bounds();
         self.models.push(model);
         ModelId { index: self.models.len() - 1, bounds }
+    }
+
+    /// For the pieces that the game makes while it runs ([`Shape`](crate::Shape)).
+    pub fn add_material(&mut self, material: Material) -> MaterialId {
+        self.materials.push(material);
+        MaterialId(self.materials.len() - 1)
     }
 
     fn push(&mut self, image: Image, relief: Option<Image>) -> TextureId {

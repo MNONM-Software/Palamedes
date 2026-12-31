@@ -8,7 +8,7 @@ use std::sync::Arc;
 use glam::camera::rh;
 use glam::{Mat4, Vec2, Vec3};
 
-use crate::{Color, ModelId, Size, Tag};
+use crate::{Color, ModelId, Shape, Size, Tag};
 
 /// The part of a frame that is in 3D. `Frame::sprites` and `Frame::unlit` are drawn over it.
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +166,7 @@ pub(crate) struct GroupData {
     pub instances: Vec<Instance>,
     /// The places of `instances` that each model uses.
     pub models: Vec<(usize, Range<usize>)>,
+    pub shape: Shape,
     pub center: Vec3,
     pub radius: f32,
 }
@@ -328,7 +329,12 @@ impl Instance {
 }
 
 impl Group {
-    pub fn new(mut instances: Vec<Instance>) -> Self {
+    pub fn new(instances: Vec<Instance>) -> Self {
+        Self::with_shape(instances, Shape::new())
+    }
+
+    /// Also with pieces made by the game. A ray goes through them.
+    pub fn with_shape(mut instances: Vec<Instance>, shape: Shape) -> Self {
         instances.sort_by_key(|instance| instance.model.index);
         let mut models: Vec<(usize, Range<usize>)> = Vec::new();
         let mut corners = [Vec3::INFINITY, Vec3::NEG_INFINITY];
@@ -340,9 +346,13 @@ impl Group {
             let (center, radius) = instance.ball();
             corners = [corners[0].min(center - radius), corners[1].max(center + radius)];
         }
-        let [low, high] = if instances.is_empty() { [Vec3::ZERO; 2] } else { corners };
+        for vertex in &shape.vertices {
+            corners = [corners[0].min(vertex.position), corners[1].max(vertex.position)];
+        }
+        let nothing = instances.is_empty() && shape.vertices.is_empty();
+        let [low, high] = if nothing { [Vec3::ZERO; 2] } else { corners };
         let (center, radius) = ((low + high) / 2.0, (high - low).length() / 2.0);
-        Self(Arc::new(GroupData { instances, models, center, radius }))
+        Self(Arc::new(GroupData { instances, models, shape, center, radius }))
     }
 
     pub fn instances(&self) -> &[Instance] {
@@ -385,6 +395,7 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shape::MaterialId;
 
     const VIEWPORT: Size = Size { width: 1280, height: 720 };
 
@@ -464,6 +475,14 @@ mod tests {
             assert!(center.distance(group.0.center) + radius <= group.0.radius + 0.001);
         }
         assert_eq!(Group::new(vec![]).0.radius, 0.0);
+        let mut shape = Shape::new();
+        let corners = [0.0, 1.0, 2.0]
+            .map(|turn: f32| (Vec3::new(500.0 + turn.cos(), 0.0, turn.sin()), Vec2::ZERO));
+        shape.polygon(MaterialId(0), Color::WHITE, &corners);
+        let both = Group::with_shape(vec![copy(0, 0.0)], shape);
+        for (corner, _) in corners {
+            assert!(corner.distance(both.0.center) <= both.0.radius + 0.001);
+        }
         assert!(group == group.clone() && group != Group::new(group.instances().to_vec()));
     }
 }

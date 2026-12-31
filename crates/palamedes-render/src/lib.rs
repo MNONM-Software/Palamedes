@@ -21,6 +21,7 @@ mod model;
 mod overlay;
 mod renderer;
 mod scene;
+mod shape;
 mod sprites;
 mod window;
 
@@ -39,4 +40,5 @@ pub use overlay::Overlay;
 pub use scene::{
     Camera3d, Clouds, Corners, Group, Haze, Hit, Instance, Lamp, Look, Ray, Scene, Sun,
 };
+pub use shape::{Material, MaterialId, Shape};
 pub use window::{WindowRenderer, WindowTarget};

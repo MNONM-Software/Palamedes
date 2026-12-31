@@ -36,7 +36,9 @@ pub enum RenderError {
     TooManyModelImages { images: usize, max: usize },
     /// A scene uses a model that was not given to the renderer.
     UnknownModel { index: usize, loaded: usize },
-    /// A frame has a 3D scene, and there are no models.
+    /// A shape uses a material that was not given to the renderer.
+    UnknownMaterial { index: usize, loaded: usize },
+    /// A frame has a 3D scene, and there are neither models nor materials.
     SceneWithoutModels,
     /// A frame has a 3D scene and 2D lights.
     LightingOverScene,
@@ -112,10 +114,15 @@ impl fmt::Display for RenderError {
                 "A scene uses model {index}, but only {loaded} were loaded. Add the model to the \
                  same `Textures` given to the engine"
             ),
+            Self::UnknownMaterial { index, loaded } => write!(
+                f,
+                "A shape uses material {index}, but only {loaded} were loaded. Add the material to \
+                 the same `Textures` given to the engine"
+            ),
             Self::SceneWithoutModels => write!(
                 f,
                 "A frame has a `scene`, but no model was loaded. Add at least one with \
-                 `Textures::add_model`"
+                 `Textures::add_model`, or a material with `Textures::add_material`"
             ),
             Self::LightingOverScene => write!(
                 f,

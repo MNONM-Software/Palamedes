@@ -39,6 +39,36 @@ pub(crate) struct Vertex {
     pub emission: [u8; 3],
 }
 
+impl Vertex {
+    pub const PLAIN: Self = Self {
+        position: Vec3::ZERO,
+        normal: Vec3::Y,
+        place: Vec2::ZERO,
+        color: [255; 3],
+        image: None,
+        tinted: false,
+        gloss: 0,
+        metal: 0,
+        emission: [0; 3],
+    };
+
+    /// What all the vertices of a material have. The image is its place in the file.
+    pub fn of(material: &gltf::Material<'_>) -> Self {
+        let look = material.pbr_metallic_roughness();
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let [r, g, b, _] = look.base_color_factor();
+        Self {
+            color: [r, g, b].map(|value| channel(to_srgb(value))),
+            image: look.base_color_texture().map(|image| image.texture().source().index()),
+            tinted: material.name().is_some_and(|name| name.starts_with(TINTED)),
+            gloss: channel(1.0 - look.roughness_factor()),
+            metal: channel(look.metallic_factor()),
+            emission: material.emissive_factor().map(|value| channel(to_srgb(value))),
+            ..Self::PLAIN
+        }
+    }
+}
+
 impl Model {
     /// Reads every object of a `.glb`, by name. Objects that share an image share its memory, so
     /// one file with many models weighs less than many files.
@@ -47,20 +77,8 @@ impl Model {
     /// file. Its children are part of it. A material whose name starts with `tint` takes the color
     /// of each copy ([`Instance::tint`](crate::Instance)). Images must be PNG.
     pub fn from_glb(bytes: &[u8]) -> Result<BTreeMap<String, Self>, RenderError> {
-        let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| broken(e.to_string()))?;
-        let binary = gltf.blob.as_deref().ok_or_else(|| broken("it has no data inside"))?;
-        let mut images = Vec::new();
-        for image in gltf.images() {
-            let gltf::image::Source::View { view, mime_type } = image.source() else {
-                return Err(broken("an image is in another file"));
-            };
-            if mime_type != "image/png" {
-                return Err(broken(format!("an image is `{mime_type}`, not PNG")));
-            }
-            let end = view.offset() + view.length();
-            let png = binary.get(view.offset()..end).ok_or_else(|| broken("an image is cut"))?;
-            images.push(Arc::new(Image::from_png(png)?));
-        }
+        let (gltf, binary) = open(bytes)?;
+        let images = images(&gltf, &binary)?;
         let scene = gltf.default_scene().or_else(|| gltf.scenes().next());
         let mut models = BTreeMap::new();
         for node in scene.into_iter().flat_map(|scene| scene.nodes()) {
@@ -73,7 +91,7 @@ impl Model {
             );
             let mut model =
                 Self { vertices: vec![], indices: vec![], images: images.clone(), far: None };
-            model.add_node(&node, place, binary)?;
+            model.add_node(&node, place, &binary)?;
             // Cameras and lamps have no triangles.
             if model.indices.is_empty() {
                 continue;
@@ -129,21 +147,8 @@ impl Model {
             return Err(broken("it has lines or points, and only triangles can be drawn"));
         }
         let material = primitive.material();
-        let look = material.pbr_metallic_roughness();
-        let texture = look.base_color_texture();
-        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let [r, g, b, _] = look.base_color_factor();
-        let looks = Vertex {
-            position: Vec3::ZERO,
-            normal: Vec3::Y,
-            place: Vec2::ZERO,
-            color: [r, g, b].map(|value| channel(to_srgb(value))),
-            image: texture.as_ref().map(|texture| texture.texture().source().index()),
-            tinted: material.name().is_some_and(|name| name.starts_with(TINTED)),
-            gloss: channel(1.0 - look.roughness_factor()),
-            metal: channel(look.metallic_factor()),
-            emission: material.emissive_factor().map(|value| channel(to_srgb(value))),
-        };
+        let texture = material.pbr_metallic_roughness().base_color_texture();
+        let looks = Vertex::of(&material);
 
         let reader = primitive.reader(|_| Some(binary));
         let positions = reader.read_positions().ok_or_else(|| broken("a mesh has no positions"))?;
@@ -193,7 +198,30 @@ impl Model {
     }
 }
 
-fn broken(cause: impl Into<String>) -> RenderError {
+/// A `.glb`, and the data that it has inside.
+pub(crate) fn open(bytes: &[u8]) -> Result<(gltf::Gltf, Vec<u8>), RenderError> {
+    let mut gltf = gltf::Gltf::from_slice(bytes).map_err(|e| broken(e.to_string()))?;
+    let binary = gltf.blob.take().ok_or_else(|| broken("it has no data inside"))?;
+    Ok((gltf, binary))
+}
+
+pub(crate) fn images(gltf: &gltf::Gltf, binary: &[u8]) -> Result<Vec<Arc<Image>>, RenderError> {
+    let mut images = Vec::new();
+    for image in gltf.images() {
+        let gltf::image::Source::View { view, mime_type } = image.source() else {
+            return Err(broken("an image is in another file"));
+        };
+        if mime_type != "image/png" {
+            return Err(broken(format!("an image is `{mime_type}`, not PNG")));
+        }
+        let end = view.offset() + view.length();
+        let png = binary.get(view.offset()..end).ok_or_else(|| broken("an image is cut"))?;
+        images.push(Arc::new(Image::from_png(png)?));
+    }
+    Ok(images)
+}
+
+pub(crate) fn broken(cause: impl Into<String>) -> RenderError {
     RenderError::Model(cause.into())
 }
 

@@ -1,4 +1,4 @@
-//! A few houses in 3D, with a sun, shadows and a sprite on top.
+//! A few houses in 3D, with a path made by code, a sun, shadows and a sprite on top.
 //!
 //! - PC: `cargo run --release -p examples --bin town`
 //! - Web, from `examples/`: `trunk serve town.html --release`
@@ -8,14 +8,14 @@
 //! Without a number it does not move, so that `tools/check_web.sh` can compare the browser with the
 //! capture.
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use examples::FrameCounter;
 use palamedes_core::Random;
 use palamedes_platform::{FrameInfo, PlatformError, WindowConfig, run};
 use palamedes_render::{
     Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Look,
-    Model, RenderError, Scene, Sprite, Sun, Textures, Vec2, Vec3,
+    Material, MaterialId, Model, RenderError, Scene, Shape, Sprite, Sun, Textures, Vec2, Vec3,
 };
 
 const PAINTS: [Color; 4] = [
@@ -112,6 +112,8 @@ fn town(textures: &mut Textures, houses: u32) -> Result<Vec<Group>, RenderError>
     let tree = textures.add_model(take("tree")?);
     let floor = textures.add_model(take("floor")?);
 
+    let stone = textures.add_material(Material::plain(Color::rgb(196, 184, 160)));
+
     let mut random = Random::new(4);
     let side = (houses as f32).sqrt().ceil() as u32;
     let place = |index: u32| (index as f32 - (side - 1) as f32 / 2.0) * STEP;
@@ -144,5 +146,22 @@ fn town(textures: &mut Textures, houses: u32) -> Result<Vec<Group>, RenderError>
         copies.push(Instance::new(floor, center).scaled(wide / 80.0));
         groups.push(Group::new(copies));
     }
+    groups.push(Group::with_shape(vec![], path(stone)));
     Ok(groups)
+}
+
+/// A ring around the houses of the middle, in short straight pieces.
+fn path(stone: MaterialId) -> Shape {
+    const PIECES: u16 = 48;
+    let mut shape = Shape::new();
+    let at = |piece: u16, away: f32| {
+        let (side, front) = (f32::from(piece) / f32::from(PIECES) * TAU).sin_cos();
+        let place = Vec2::new(side, front) * away;
+        (Vec3::new(place.x, 0.06, place.y), place)
+    };
+    for piece in 0..PIECES {
+        let corners = [at(piece, 13.0), at(piece, 16.0), at(piece + 1, 16.0), at(piece + 1, 13.0)];
+        shape.polygon(stone, Color::WHITE, &corners);
+    }
+    shape
 }

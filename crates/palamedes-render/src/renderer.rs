@@ -9,7 +9,7 @@ pub(crate) struct Renderer {
     pub gpu: Gpu,
     pub sprites: SpriteRenderer,
     lights: LightRenderer,
-    /// Only if the game has models: a 2D game does not pay for it.
+    /// Only if the game has models or materials: a 2D game does not pay for it.
     meshes: Option<MeshRenderer>,
 }
 
@@ -21,9 +21,11 @@ impl Renderer {
     ) -> Result<Self, RenderError> {
         let sprites = SpriteRenderer::new(&gpu, textures, format)?;
         let lights = LightRenderer::new(&gpu, sprites.view(), format);
-        let meshes = match &textures.models[..] {
-            [] => None,
-            models => Some(MeshRenderer::new(&gpu, models, format)?),
+        let Textures { models, materials, .. } = textures;
+        let meshes = if models.is_empty() && materials.is_empty() {
+            None
+        } else {
+            Some(MeshRenderer::new(&gpu, models, materials, format)?)
         };
         Ok(Self { gpu, sprites, lights, meshes })
     }

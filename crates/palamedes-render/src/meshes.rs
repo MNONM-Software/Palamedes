@@ -16,9 +16,12 @@ use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::gpu::{Gpu, clear_value, extent, texture_entry};
+use crate::model::Vertex;
 use crate::model::{to_linear, to_srgb};
 use crate::scene::GroupData;
-use crate::{Frame, Image, Instance, Lamp, Look, Model, RenderError, Scene, Size};
+use crate::{
+    Frame, Image, Instance, Lamp, Look, Material, Model, ModelId, RenderError, Scene, Shape, Size,
+};
 
 /// Every image of a model ends with this size, because they share one texture with many layers.
 const LAYER_SIDE: u32 = 512;
@@ -55,6 +58,20 @@ impl Mesh {
             _ => self.near.clone(),
         }
     }
+}
+
+/// What a group left in the GPU. An empty buffer has no place there.
+#[derive(Clone, Debug, PartialEq)]
+struct GroupBuffers {
+    copies: Option<wgpu::Buffer>,
+    shape: Option<ShapeBuffers>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ShapeBuffers {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
 }
 
 /// One command: some copies of one model.
@@ -111,7 +128,11 @@ pub(crate) struct MeshRenderer {
     finish_pipeline: wgpu::RenderPipeline,
     targets: Option<Targets>,
     /// By the address of the group. The `Weak` keeps it from being used by another one.
-    groups: HashMap<usize, (Weak<GroupData>, wgpu::Buffer)>,
+    groups: HashMap<usize, (Weak<GroupData>, GroupBuffers)>,
+    /// With the layer of the image of each one.
+    materials: Vec<(Material, u8)>,
+    /// One copy that changes nothing: a shape is drawn as if it was a model.
+    itself: wgpu::Buffer,
     moving: wgpu::Buffer,
 }
 
@@ -119,6 +140,7 @@ impl MeshRenderer {
     pub fn new(
         gpu: &Gpu,
         models: &[Model],
+        materials: &[Material],
         format: wgpu::TextureFormat,
     ) -> Result<Self, RenderError> {
         let device = &gpu.device;
@@ -132,12 +154,24 @@ impl MeshRenderer {
             };
             meshes.push(Mesh { near, far });
         }
+        let materials = materials
+            .iter()
+            .map(|material| {
+                let layer = match &material.image {
+                    Some(image) => packed.layer(image)?,
+                    None => 0,
+                };
+                Ok((material.clone(), layer))
+            })
+            .collect::<Result<_, RenderError>>()?;
         let buffer = |contents: &[u8], usage| {
             let label = Some("palamedes models");
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
         };
         let vertices = buffer(&packed.vertices, wgpu::BufferUsages::VERTEX);
         let indices = buffer(&packed.indices, wgpu::BufferUsages::INDEX);
+        let itself = Instance::new(ModelId { index: 0, bounds: [Vec3::ZERO; 2] }, Vec3::ZERO);
+        let itself = buffer(&instance_bytes([&itself]), wgpu::BufferUsages::VERTEX);
         let layers = upload_layers(gpu, &packed.images);
 
         let shadow = device
@@ -373,6 +407,8 @@ impl MeshRenderer {
             finish_pipeline,
             targets: None,
             groups: HashMap::new(),
+            materials,
+            itself,
             moving: instance_buffer(device, 64 * INSTANCE_BYTES),
         })
     }
@@ -510,20 +546,53 @@ impl MeshRenderer {
         self.groups.retain(|_, (group, _)| group.strong_count() > 0);
         for group in &scene.groups {
             let key = Arc::as_ptr(&group.0) as usize;
-            if self.groups.contains_key(&key) || group.0.instances.is_empty() {
+            if self.groups.contains_key(&key) {
                 continue;
             }
             for (model, _) in &group.0.models {
                 self.mesh(*model)?;
             }
-            let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("palamedes group"),
-                contents: &instance_bytes(&group.0.instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            self.groups.insert(key, (Arc::downgrade(&group.0), buffer));
+            let buffer = |contents: &[u8], usage| {
+                let label = Some("palamedes group");
+                let new = wgpu::util::BufferInitDescriptor { label, contents, usage };
+                gpu.device.create_buffer_init(&new)
+            };
+            let GroupData { instances, shape, .. } = &*group.0;
+            let copies = (!instances.is_empty())
+                .then(|| buffer(&instance_bytes(instances), wgpu::BufferUsages::VERTEX));
+            let shape = if shape.is_empty() {
+                None
+            } else {
+                let indices: Vec<u8> =
+                    shape.indices.iter().flat_map(|index| index.to_ne_bytes()).collect();
+                Some(ShapeBuffers {
+                    vertices: buffer(&self.shape_bytes(shape)?, wgpu::BufferUsages::VERTEX),
+                    indices: buffer(&indices, wgpu::BufferUsages::INDEX),
+                    count: shape.indices.len() as u32,
+                })
+            };
+            self.groups.insert(key, (Arc::downgrade(&group.0), GroupBuffers { copies, shape }));
         }
         Ok(())
+    }
+
+    fn shape_bytes(&self, shape: &Shape) -> Result<Vec<u8>, RenderError> {
+        let mut bytes = Vec::with_capacity(shape.vertices.len() * VERTEX_BYTES as usize);
+        for vertex in &shape.vertices {
+            let (index, loaded) = (vertex.material.0, self.materials.len());
+            let (material, layer) =
+                self.materials.get(index).ok_or(RenderError::UnknownMaterial { index, loaded })?;
+            let vertex = Vertex {
+                position: vertex.position,
+                normal: vertex.normal,
+                place: vertex.place,
+                color: material.tinted(vertex.tint),
+                tinted: false,
+                ..material.look
+            };
+            add_vertex(&mut bytes, &vertex, *layer);
+        }
+        Ok(bytes)
     }
 
     /// What moves, with the triangles that each copy uses, next to the others that use the same.
@@ -556,11 +625,13 @@ impl MeshRenderer {
     ) {
         let sides = sides(clip);
         let mut draws = Vec::new();
+        let mut shapes = Vec::new();
         for (place, group) in scene.groups.iter().enumerate() {
             let group = &group.0;
             if !is_inside(&sides, group.center, group.radius) {
                 continue;
             }
+            shapes.extend(self.buffers(scene, place).and_then(|buffers| buffers.shape.as_ref()));
             // The same in the shadows, so that what is seen and its shadow have the same shape.
             let away = scene.camera.eye.distance(group.center) - group.radius;
             draws.extend(group.models.iter().map(|(model, instances)| Draw {
@@ -576,14 +647,24 @@ impl MeshRenderer {
             draws.push(Draw { group: None, indices: same[0].0.clone(), instances });
         }
 
+        for ShapeBuffers { vertices, indices, count } in shapes {
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_vertex_buffer(1, self.itself.slice(..));
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..*count, 0, 0..1);
+        }
+        // Without models their buffers are empty, and they cannot be used.
+        if draws.is_empty() {
+            return;
+        }
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for Draw { group, indices, instances } in draws {
             let buffer = match group {
                 Some(place) => {
-                    let key = Arc::as_ptr(&scene.groups[place].0) as usize;
-                    let Some((_, buffer)) = self.groups.get(&key) else { continue };
-                    buffer
+                    let copies = self.buffers(scene, place).and_then(|all| all.copies.as_ref());
+                    let Some(copies) = copies else { continue };
+                    copies
                 }
                 None => &self.moving,
             };
@@ -593,6 +674,11 @@ impl MeshRenderer {
             pass.set_vertex_buffer(1, buffer.slice(bytes));
             pass.draw_indexed(indices, 0, 0..instances.len() as u32);
         }
+    }
+
+    fn buffers(&self, scene: &Scene, group: usize) -> Option<&GroupBuffers> {
+        let key = Arc::as_ptr(&scene.groups[group].0) as usize;
+        self.groups.get(&key).map(|(_, buffers)| buffers)
     }
 
     fn create_targets(&self, device: &wgpu::Device, size: Size, look: &Look) -> Targets {
@@ -650,36 +736,30 @@ struct Packed {
 }
 
 impl Packed {
-    fn add(&mut self, model: &Model) -> Result<Range<u32>, RenderError> {
-        let mut layers = Vec::new();
-        for image in &model.images {
-            let Size { width, height } = image.size;
-            if width != height || !width.is_power_of_two() || width > MAX_IMAGE_SIDE {
-                return Err(RenderError::InvalidModelImage { width, height, max: MAX_IMAGE_SIDE });
-            }
-            let same = |other: &Arc<Image>| Arc::ptr_eq(other, image) || other == image;
-            let place = self.images.iter().position(same).unwrap_or_else(|| {
-                self.images.push(image.clone());
-                self.images.len() - 1
-            });
-            layers.push(place as u8 + 1);
-            let images = self.images.len();
-            if images > MAX_LAYERS {
-                return Err(RenderError::TooManyModelImages { images, max: MAX_LAYERS });
-            }
+    /// The one of an image, that is added if it was not there.
+    fn layer(&mut self, image: &Arc<Image>) -> Result<u8, RenderError> {
+        let Size { width, height } = image.size;
+        if width != height || !width.is_power_of_two() || width > MAX_IMAGE_SIDE {
+            return Err(RenderError::InvalidModelImage { width, height, max: MAX_IMAGE_SIDE });
         }
+        let same = |other: &Arc<Image>| Arc::ptr_eq(other, image) || other == image;
+        let place = self.images.iter().position(same).unwrap_or_else(|| {
+            self.images.push(image.clone());
+            self.images.len() - 1
+        });
+        let images = self.images.len();
+        if images > MAX_LAYERS {
+            return Err(RenderError::TooManyModelImages { images, max: MAX_LAYERS });
+        }
+        Ok(place as u8 + 1)
+    }
+
+    fn add(&mut self, model: &Model) -> Result<Range<u32>, RenderError> {
+        let layers =
+            model.images.iter().map(|image| self.layer(image)).collect::<Result<Vec<_>, _>>()?;
         for vertex in &model.vertices {
-            let floats = |values: &[f32]| -> Vec<u8> {
-                values.iter().flat_map(|value| value.to_ne_bytes()).collect()
-            };
-            self.vertices.extend(floats(&vertex.position.to_array()));
-            let normal = vertex.normal.to_array().map(|value| (value * 127.0).round() as i8 as u8);
-            self.vertices.extend(normal.into_iter().chain([0]));
-            self.vertices.extend(floats(&vertex.place.to_array()));
-            self.vertices.extend(vertex.color.into_iter().chain([u8::from(vertex.tinted) * 255]));
             let layer = vertex.image.map_or(0, |image| layers[image]);
-            self.vertices.extend([layer, vertex.gloss, vertex.metal, 0]);
-            self.vertices.extend(vertex.emission.into_iter().chain([0]));
+            add_vertex(&mut self.vertices, vertex, layer);
         }
         let start = (self.indices.len() / 4) as u32;
         // WebGL2 cannot add the first vertex by itself.
@@ -688,6 +768,19 @@ impl Packed {
         self.count += model.vertices.len() as u32;
         Ok(start..start + model.indices.len() as u32)
     }
+}
+
+fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, layer: u8) {
+    let floats = |bytes: &mut Vec<u8>, values: &[f32]| {
+        bytes.extend(values.iter().flat_map(|value| value.to_ne_bytes()));
+    };
+    floats(bytes, &vertex.position.to_array());
+    let normal = vertex.normal.to_array().map(|value| (value * 127.0).round() as i8 as u8);
+    bytes.extend(normal.into_iter().chain([0]));
+    floats(bytes, &vertex.place.to_array());
+    bytes.extend(vertex.color.into_iter().chain([u8::from(vertex.tinted) * 255]));
+    bytes.extend([layer, vertex.gloss, vertex.metal, 0]);
+    bytes.extend(vertex.emission.into_iter().chain([0]));
 }
 
 /// With the white one. On the web, `wgpu` takes one layer for a plain image, and any multiple of six
@@ -1098,7 +1191,7 @@ mod tests {
         let model = Model { vertices: vec![], indices: vec![], images: vec![], far: None };
         let mut renderer = MeshRenderer {
             meshes: vec![Mesh { near: 0..0, far: Some((3..6, 50.0)) }],
-            ..MeshRenderer::new(&gpu, &[model], crate::gpu::SURFACE_FORMAT).expect("renderer")
+            ..MeshRenderer::new(&gpu, &[model], &[], crate::gpu::SURFACE_FORMAT).expect("renderer")
         };
         let copy = Instance::new(ModelId { index: 0, bounds: [Vec3::ZERO; 2] }, Vec3::ZERO);
         let group = |count| crate::Group::new(vec![copy; count]);

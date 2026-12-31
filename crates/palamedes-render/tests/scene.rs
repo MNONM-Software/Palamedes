@@ -4,7 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use palamedes_render::{
     Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Light,
-    Lighting, Look, Model, RenderError, Scene, Size, Sprite, Sun, Textures, Vec2, Vec3,
+    Lighting, Look, Material, MaterialId, Model, RenderError, Scene, Shape, Size, Sprite, Sun,
+    Textures, Vec2, Vec3,
 };
 
 const SIZE: Size = Size { width: 80, height: 60 };
@@ -235,6 +236,60 @@ fn images_repeat_and_keep_their_place() {
     }
 }
 
+/// Flat and looking up, with the image twice on each side, as the ones of `glb`.
+fn square(shape: &mut Shape, material: MaterialId, tint: Color, [x, y]: [f32; 2], half: f32) {
+    let corners = [[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]].map(|[east, south]| {
+        let place = Vec2::new(east + 1.0, south + 1.0);
+        (Vec3::new(x + east * half, y, south * half), place)
+    });
+    shape.polygon(material, tint, &corners);
+}
+
+#[test]
+fn a_shape_made_by_the_game_is_drawn_as_a_model() {
+    let pixels = [[255, 90, 0, 255], [0, 255, 0, 255], [40, 0, 255, 255], [255; 4]].concat();
+    let png = Image { size: Size { width: 2, height: 2 }, pixels }.to_png().expect("png");
+    let bytes = glb(&[("floor", 20.0, GRAY), ("tint_roof", 5.0, GRAY)], Some(&png));
+    let red = Color::rgb(200, 60, 40);
+    let (mut textures, mut made) = (Textures::new(), Textures::new());
+    let mut models = Model::from_glb(&bytes).expect("models");
+    let copies = [("floor", 0.0), ("tint_roof", 10.0)].map(|(name, height)| {
+        let model = textures.add_model(models.remove(name).expect("a model"));
+        Instance::new(model, Vec3::new(0.0, height, 0.0)).tinted(red)
+    });
+    let mut frame = above(vec![Group::new(copies.to_vec())]);
+    // The roof gives shadow to a side.
+    scene(&mut frame).sun.direction = Vec3::new(1.0, 1.0, 0.0);
+    let expected = capture(&textures, &frame).expect("capture");
+
+    // Only with materials: there are no models at all.
+    let mut materials = Material::from_glb(&bytes).expect("materials");
+    let [floor, roof] = ["floor", "tint_roof"]
+        .map(|name| made.add_material(materials.remove(name).expect("a material")));
+    let mut shape = Shape::new();
+    square(&mut shape, floor, Color::WHITE, [0.0, 0.0], 20.0);
+    square(&mut shape, roof, red, [0.0, 10.0], 5.0);
+    scene(&mut frame).groups = vec![Group::with_shape(vec![], shape)];
+    let image = capture(&made, &frame).expect("capture");
+    let apart = image.pixels.iter().zip(&expected.pixels).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(apart <= Some(1), "{apart:?}");
+}
+
+#[test]
+fn a_group_can_have_copies_and_a_shape() {
+    let (mut textures, copies, _) = floor_and("tint_wall");
+    let blue = textures.add_material(Material::plain(Color::rgb(0, 0, 200)));
+    let mut shape = Shape::new();
+    square(&mut shape, blue, Color::WHITE, [0.0, 2.0], 6.0);
+    let both = Group::with_shape(copies.instances().to_vec(), shape);
+    let empty = Group::new(vec![]);
+    let image = capture(&textures, &above(vec![empty, both])).expect("capture");
+    let alone = capture(&textures, &above(vec![copies])).expect("capture");
+    let [r, _, b] = at(&image, 40, 30);
+    assert!(b > 180 && r < 80, "{:?}", at(&image, 40, 30));
+    assert_eq!(at(&image, 30, 30), at(&alone, 30, 30));
+}
+
 #[test]
 fn from_far_away_the_simple_model_is_used() {
     let bytes = glb(&[("near", 10.0, [1.0, 0.0, 0.0]), ("simple", 10.0, [0.0, 0.0, 1.0])], None);
@@ -456,6 +511,16 @@ fn wrong_models_and_frames_are_errors() {
     let mut moving = above(vec![]);
     scene(&mut moving).moving = vec![copy];
     assert!(expected(capture(&one, &moving)));
+
+    let mut shape = Shape::new();
+    let mut materials = Textures::new();
+    materials.add_material(Material::plain(WHITE));
+    let other = materials.add_material(Material::plain(WHITE));
+    square(&mut shape, other, WHITE, [0.0, 0.0], 1.0);
+    let result = capture(&one, &above(vec![Group::with_shape(vec![], shape)]));
+    assert!(matches!(result, Err(RenderError::UnknownMaterial { index: 1, loaded: 0 })));
+    assert!(matches!(Material::from_glb(b"not a model"), Err(RenderError::Model(_))));
+    assert!(Material::from_glb(&twice).expect_err("same name").to_string().contains("`floor`"));
 
     let light =
         Light { position: Vec2::ZERO, height: 1.0, radius: 1.0, color: WHITE, intensity: 1.0 };
