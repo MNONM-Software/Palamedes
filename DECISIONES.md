@@ -5,6 +5,16 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Más imágenes que las de una textura: aprobado por MNONM, los detalles los decidió Claude
+QuitaPenas tiene diez personas con once expresiones y varios gestos cada una, y no entran en 2048×2048.
+- **El atlas puede tener hasta ocho capas de 2048×2048.** Todos los sprites siguen saliendo en una sola orden, en el orden del
+  juego. **Descartado:** una textura de 4096, que no todos los navegadores soportan y se vuelve a llenar, y varios atlas
+  sueltos, que obligan a cortar el dibujo en muchas órdenes.
+- **Con una sola capa, el shader lee una textura común, como antes.** En web una pila necesita dos capas como mínimo, y un juego
+  chico pagaría una vacía. **Costo:** hay dos formas de leer, y se prueban las dos, también en el navegador.
+- **Son ocho para cuidar la memoria:** cada capa ocupa 16 MB en la placa, y otro tanto el relieve.
+- **Costo:** 4 bytes más por sprite. Las imágenes se siguen cargando todas al empezar.
+
 ### Dibujar más rápido y guardar más (`0.18.0`): pedido por MNONM, los detalles los decidió Claude, a revisar
 MNONM vio bajar los FPS del city builder y pidió retocar el motor y sumar opciones de gráficos. Se midió primero, con el reloj de
 la placa: el tiempo se iba en las esquinas de los modelos, no en los píxeles, y la ciudad se dibuja tres veces por frame.

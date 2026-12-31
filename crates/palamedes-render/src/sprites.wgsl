@@ -5,8 +5,7 @@ struct View {
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var atlas: texture_2d<f32>;
-@group(0) @binding(2) var relief: texture_2d<f32>;
+// `color_at` and `relief_at` read the atlas. They are in `sprites.rs`, because they depend on its layers.
 
 struct Corner {
     @builtin(position) position: vec4f,
@@ -17,8 +16,9 @@ struct Corner {
     @location(3) @interpolate(flat, either) box: vec2f,
     // Cosine and sine of the rotation.
     @location(4) @interpolate(flat, either) turn: vec2f,
-    // Pixels of the image. `size` is what it takes in the world: the same, unless it is stretched.
-    @location(5) @interpolate(flat, either) image: vec2f,
+    // Pixels of the image, and its layer. `size` is what it takes in the world: the same, unless it is
+    // stretched.
+    @location(5) @interpolate(flat, either) image: vec3f,
     @location(6) @interpolate(flat, either) color: vec4f,
 }
 
@@ -36,7 +36,7 @@ fn vertex(
     @location(1) atlas_origin: vec2f,
     @location(2) size: vec2f,
     @location(3) turn: vec2f,
-    @location(4) image: vec2f,
+    @location(4) image: vec3f,
     @location(5) color: vec4f,
 ) -> Corner {
     // 0..3 are the corners of the square: (0,0), (1,0), (0,1) and (1,1).
@@ -65,7 +65,7 @@ fn vertex(
 // without mixing neighbors. The rotation is undone for the center of each
 // pixel of the art, not of the screen, so a turned sprite has pixels as large and straight as the
 // others.
-fn texel(in: Corner) -> vec2i {
+fn texel(in: Corner) -> vec3i {
     // The clamp keeps rounding errors on the edges from leaving the box.
     let pixel = clamp(floor(in.local), vec2f(0.0), in.box - 1.0) + 0.5 - in.box * 0.5;
     // Rows go down, so turning to the right here undoes a turn to the left in the world.
@@ -77,13 +77,14 @@ fn texel(in: Corner) -> vec2i {
     let local = floor(unturned + in.size * 0.5 + 0.01);
     // Outside of the image there may be another one of the atlas.
     if any(local < vec2f(0.0)) || any(local >= in.size) {
-        return vec2i(-1);
+        return vec3i(-1);
     }
-    if all(in.size == in.image) {
-        return vec2i(in.origin + local);
+    let image = in.image.xy;
+    if all(in.size == image) {
+        return vec3i(vec3f(in.origin + local, in.image.z));
     }
-    let stretched = floor((local + 0.5) * in.image / in.size);
-    return vec2i(in.origin + min(stretched, in.image - 1.0));
+    let stretched = floor((local + 0.5) * image / in.size);
+    return vec3i(vec3f(in.origin + min(stretched, image - 1.0), in.image.z));
 }
 
 @fragment
@@ -92,7 +93,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     if place.x < 0 {
         return vec4f(0.0);
     }
-    return textureLoad(atlas, place, 0) * in.color;
+    return color_at(place) * in.color;
 }
 
 struct Surface {
@@ -107,9 +108,9 @@ fn surface(in: Corner) -> Surface {
     if place.x < 0 {
         return Surface(vec4f(0.0), vec4f(0.0));
     }
-    let color = textureLoad(atlas, place, 0) * in.color;
+    let color = color_at(place) * in.color;
     // 128 is exactly 0.
-    let facing = (textureLoad(relief, place, 0).xyz * 255.0 - 128.0) / 127.0;
+    let facing = (relief_at(place).xyz * 255.0 - 128.0) / 127.0;
     let turned = vec3f(
         in.turn.x * facing.x - in.turn.y * facing.y,
         in.turn.y * facing.x + in.turn.x * facing.y,

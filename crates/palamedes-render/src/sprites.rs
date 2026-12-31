@@ -6,13 +6,27 @@ use std::ops::Range;
 use glam::Vec2Swizzles;
 
 use crate::atlas::{Atlas, Region};
-use crate::gpu::{Gpu, SURFACE_FORMAT, texture_entry};
+use crate::gpu::{Gpu, SURFACE_FORMAT, layers_entry};
 use crate::{Color, Frame, Picked, RenderError, Size, Sprite, Tag, Textures, Vec2};
 
 /// Center, atlas origin, size, cosine and sine of the rotation, and size of the image of a sprite, as
-/// five `vec2f`. After them goes the color, in 4 bytes.
-const INSTANCE_FLOATS: usize = 10;
+/// five `vec2f`, and the layer of the atlas. After them goes the color, in 4 bytes.
+const INSTANCE_FLOATS: usize = 11;
 const INSTANCE_BYTES: u64 = (INSTANCE_FLOATS as u64 + 1) * 4;
+/// How the shader reads the atlas and its relief. With one layer it is a plain texture: on the web, an array
+/// needs two, and a game with few images would pay for one that is empty.
+const ONE_LAYER: &str = "
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var relief: texture_2d<f32>;
+fn color_at(place: vec3i) -> vec4f { return textureLoad(atlas, place.xy, 0); }
+fn relief_at(place: vec3i) -> vec4f { return textureLoad(relief, place.xy, 0); }
+";
+const MANY_LAYERS: &str = "
+@group(0) @binding(1) var atlas: texture_2d_array<f32>;
+@group(0) @binding(2) var relief: texture_2d_array<f32>;
+fn color_at(place: vec3i) -> vec4f { return textureLoad(atlas, place.xy, place.z, 0); }
+fn relief_at(place: vec3i) -> vec4f { return textureLoad(relief, place.xy, place.z, 0); }
+";
 /// A 4x4 matrix and the screen size.
 const VIEW_BYTES: u64 = 80;
 
@@ -35,8 +49,13 @@ impl SpriteRenderer {
         format: wgpu::TextureFormat,
     ) -> Result<Self, RenderError> {
         let device = &gpu.device;
-        let atlas = Atlas::new(textures)?;
-        let shader = device.create_shader_module(wgpu::include_wgsl!("sprites.wgsl"));
+        let Atlas { size, layers, colors, relief, regions } = Atlas::new(textures)?;
+        let reads = if layers == 1 { ONE_LAYER } else { MANY_LAYERS };
+        let source = [include_str!("sprites.wgsl"), reads].concat();
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("palamedes sprites"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
         let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("palamedes sprites"),
             entries: &[
@@ -50,8 +69,8 @@ impl SpriteRenderer {
                     },
                     count: None,
                 },
-                texture_entry(1),
-                texture_entry(2),
+                layers_entry(1, layers),
+                layers_entry(2, layers),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -72,7 +91,7 @@ impl SpriteRenderer {
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![
                             0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
-                            4 => Float32x2, 5 => Unorm8x4
+                            4 => Float32x3, 5 => Unorm8x4
                         ],
                     })],
                 },
@@ -109,8 +128,8 @@ impl SpriteRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let atlas_view = gpu.upload(&atlas.image).create_view(&Default::default());
-        let relief_view = gpu.upload(&atlas.relief).create_view(&Default::default());
+        let atlas_view = gpu.upload(size, layers, colors);
+        let relief_view = gpu.upload(size, layers, relief);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("palamedes sprites"),
             layout: &bind_layout,
@@ -127,7 +146,6 @@ impl SpriteRenderer {
             ],
         });
         let instances = instance_buffer(device, 256 * INSTANCE_BYTES);
-        let regions = atlas.regions;
         Ok(Self {
             pipeline,
             surface_pipeline,
@@ -176,6 +194,7 @@ impl SpriteRenderer {
                 turn.y,
                 image.x,
                 image.y,
+                region.layer as f32,
             ];
             self.bytes.extend(instance.iter().flat_map(|value| value.to_ne_bytes()));
             let Color { r, g, b, a } = sprite.color;
@@ -269,7 +288,7 @@ mod tests {
 
     #[test]
     fn picks_the_top_sprite_that_has_a_tag() {
-        let region = |width, height| Region { x: 0, y: 0, size: Size { width, height } };
+        let region = |width, height| Region { layer: 0, x: 0, y: 0, size: Size { width, height } };
         let regions = [region(32, 16), region(8, 8)];
         let (wide, small) = (TextureId(0), TextureId(1));
         let camera = Camera { center: Vec2::ZERO, min_visible_height: 360 };
@@ -300,7 +319,7 @@ mod tests {
 
     #[test]
     fn picks_a_turned_sprite_where_it_is_drawn() {
-        let regions = [Region { x: 0, y: 0, size: Size { width: 32, height: 8 } }];
+        let regions = [Region { layer: 0, x: 0, y: 0, size: Size { width: 32, height: 8 } }];
         let picked = |angle, x, y| {
             let sprite = Sprite::new(TextureId(0), Vec2::ZERO).tagged("bar", 1).rotated(angle);
             let camera = Camera { center: Vec2::ZERO, min_visible_height: 100 };

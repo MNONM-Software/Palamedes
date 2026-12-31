@@ -159,6 +159,37 @@ fn a_tilted_pixel_shines_more_when_it_faces_the_light() {
 }
 
 #[test]
+fn an_image_looks_the_same_in_any_layer() {
+    // Its pixels are all different, and so is where they face.
+    let picture = |step: u8| Image {
+        size: Size { width: 3, height: 2 },
+        pixels: (1..7).flat_map(|i| [i * step, 250 - i * step, i * 20, 255]).collect(),
+    };
+    let draw = |fillers: usize, lighting: Option<Lighting>| {
+        let mut textures = Textures::new();
+        // Larger than the picture, so they go first and leave it alone in the last layer.
+        for _ in 0..fillers {
+            textures.add(solid(2048, [255, 0, 0, 255]));
+        }
+        let texture = textures.add_with_relief(picture(30), picture(17));
+        let place = Vec2::new(-2.0, 0.0);
+        let sprites = vec![
+            Sprite::new(texture, place).rotated(0.4),
+            Sprite::new(texture, -place).sized(Vec2::new(6.0, 5.0)),
+        ];
+        let frame = Frame { lighting, ..Frame::new(GRAY, CAMERA, sprites) };
+        capture(&textures, &frame, SIZE).expect("capture")
+    };
+    let light = || Some(Lighting::new(GRAY, vec![LIGHT]));
+    assert_ne!(draw(0, None).pixels, draw(0, light()).pixels);
+    // Two layers, and five and one more, that the web takes for a cube.
+    for fillers in [1, 5] {
+        assert_eq!(draw(fillers, None), draw(0, None), "{fillers} without lights");
+        assert_eq!(draw(fillers, light()), draw(0, light()), "{fillers} with lights");
+    }
+}
+
+#[test]
 fn a_relief_of_another_size_is_an_error() {
     let mut textures = Textures::new();
     textures.add_with_relief(solid(4, [255; 4]), solid(3, [255; 4]));

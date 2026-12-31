@@ -2,6 +2,13 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## Sin publicar
+- `palamedes-render`: las imágenes que no entran en una textura de 2048×2048 van a otras capas, hasta ocho. Un juego que entra
+  en una no cambia en nada.
+- `examples`: `layers`. El CI lo compara en el navegador con la captura de PC.
+
+**Cómo migrar:** `RenderError::AtlasFull` tiene un campo más, `layers`. Un juego que no lo nombra no tiene que cambiar nada.
+
 ## 0.18.0 (31/12/2026)
 - `palamedes-render`: una escena grande se dibuja entre 1,6 y 2,3 veces más rápido, con la misma imagen. No hay que hacer nada:
   - Las sombras y los rincones usan una copia liviana de cada modelo, sólo con los lugares de sus esquinas.

@@ -72,6 +72,7 @@ cargo run -p examples --bin character
 | `cargo run -p examples --features dev --bin character` | The same, with the development tools |
 | `cargo run -p examples --bin text` | Texts |
 | `cargo run -p examples --bin lights` | Lights |
+| `cargo run -p examples --bin layers` | The same, with more images than one texture can hold |
 | `cargo run --release -p examples --bin many_sprites` | 10,000 sprites |
 | `cargo run -p examples --bin sprite -- --capture out.png` | An image, without opening a window |
 

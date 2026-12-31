@@ -77,7 +77,8 @@ fn load(textures: &mut Textures, png: &[u8]) -> Result<TextureId, RenderError> {
 }
 ```
 
-Se dibujan al tamaño que tienen, salvo que se pida otro. Entran todas juntas en una textura de 2048×2048.
+Se dibujan al tamaño que tienen, salvo que se pida otro. Entran todas en una textura de 2048×2048, y si no alcanza el
+motor usa hasta ocho capas. Cada capa ocupa 16 MB en la placa, y otro tanto si hay relieve.
 Antes de tener arte alcanza con formas hechas por código.
 
 Con un solo píxel blanco sale cualquier rectángulo: paneles, barras y botones.
@@ -134,7 +135,7 @@ fn sign(font: &Font, text: &str, center: Vec2) -> Vec<Sprite> {
 - **Grosor:** `Font::weighted`, con una tipografía variable. 400 es normal y 700, negrita.
 - **Otros colores:** cargarla en blanco y pintar cada letra con `Sprite::colored`. No ocupa más lugar.
 - **Símbolos:** los de Europa occidental, con tildes y Ñ. Uno que falte se ve como un recuadro.
-- **Lugar:** cada letra es una imagen de la misma textura de 2048×2048. Cargar sólo los tamaños que se usan.
+- **Lugar:** cada letra es una imagen más de la textura. Cargar sólo los tamaños que se usan.
 - **Nitidez:** el texto crece con el arte. Con un `min_visible_height` chico, los bordes suaves se ven pixelados.
 - Con luces, los textos van en `Frame::unlit`. Anotar cada tipografía en `CREDITOS.md`.
 

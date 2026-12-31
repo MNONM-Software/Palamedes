@@ -126,9 +126,9 @@ Se separa en tres casos:
   es agregar un PNG, y el juego no se entera de que hay un atlas.
 - Todos los sprites de un frame salen en **una sola orden de dibujo**, en el orden en que los da el
   juego.
-- El atlas mide como mucho 2048×2048, también en PC: es lo que garantiza WebGL2, y si no alcanza tiene
-  que fallar en la máquina de quien desarrolla y no en el navegador de un jugador. Usar varios atlas
-  queda para cuando un juego lo necesite.
+- El atlas mide como mucho 2048×2048, también en PC: es lo que garantiza WebGL2. Si no alcanza, suma capas del mismo
+  tamaño, hasta ocho *(aprobado por MNONM)*. Pasado eso tiene que fallar en la máquina de quien desarrolla y no en el
+  navegador de un jugador. Con una sola capa es una textura común.
 - **Se dibuja directo, ya ampliado** *(elegido por MNONM)*. El movimiento avanza de a un píxel real de
   la pantalla. Costo aceptado: dos sprites pueden quedar desalineados por una fracción de "píxel gordo".
 - Una unidad del mundo es un píxel del arte. X va a la derecha e Y hacia arriba. La posición de un

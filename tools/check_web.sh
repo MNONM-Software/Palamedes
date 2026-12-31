@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 out=$(realpath -m "${1:-target/check-web}")
 chrome=${CHROME:-google-chrome}
 command -v "$chrome" >/dev/null || { echo "Install Chrome, or set CHROME to its path" >&2; exit 1; }
-examples="lights text town"
+examples="lights layers text town"
 rm -rf "$out"
 mkdir -p "$out"
 

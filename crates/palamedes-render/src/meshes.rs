@@ -15,7 +15,7 @@ use glam::camera::rh;
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use crate::gpu::{Gpu, clear_value, extent, texture_entry};
+use crate::gpu::{Gpu, clear_value, extent, layer_count, texture_entry};
 use crate::model::Vertex;
 use crate::model::{to_linear, to_srgb};
 use crate::scene::GroupData;
@@ -228,7 +228,7 @@ impl MeshRenderer {
         ]);
         let before_layout = layout(&[texture_entry(0)]);
         let white = Image { size: Size { width: 1, height: 1 }, pixels: vec![255; 4] };
-        let nothing = gpu.upload(&white).create_view(&Default::default());
+        let nothing = gpu.upload(white.size, 1, white.pixels);
         let nothing_before = read_group(device, &before_layout, &nothing);
 
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -756,16 +756,10 @@ fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, layer: u8) {
     bytes.extend(vertex.emission.into_iter().chain([0]));
 }
 
-/// With the white one. On the web, `wgpu` takes one layer for a plain image, and any multiple of six
-/// for a cube, and then the models are black. An extra one avoids it.
-fn layer_count(images: usize) -> usize {
-    let count = (images + 1).max(2);
-    if count.is_multiple_of(6) { count + 1 } else { count }
-}
-
 /// Sends the images, each one with its smaller versions, that are used from far away.
 fn upload_layers(gpu: &Gpu, images: &[Arc<Image>]) -> wgpu::TextureView {
-    let count = layer_count(images.len());
+    // With the white one.
+    let count = layer_count(images.len() as u32 + 1) as usize;
     let white = Image { size: Size { width: 1, height: 1 }, pixels: vec![255; 4] };
     let mut bytes = Vec::new();
     for layer in 0..count {
@@ -1207,7 +1201,7 @@ mod tests {
     #[test]
     fn the_web_never_takes_the_images_for_a_cube() {
         for images in 0..=MAX_LAYERS {
-            let count = layer_count(images);
+            let count = layer_count(images as u32 + 1) as usize;
             assert!(count > images && count > 1 && count % 6 != 0 && count <= 256, "{images}");
         }
     }

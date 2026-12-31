@@ -2,7 +2,7 @@
 
 use wgpu::util::DeviceExt;
 
-use crate::{Color, Image, RenderError, Size};
+use crate::{Color, RenderError, Size};
 
 /// Of the textures that are drawn to and then read. Every WebGL2 browser can draw to it.
 pub(crate) const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -71,34 +71,61 @@ impl Gpu {
         })
     }
 
-    /// Copies an image to the GPU.
-    pub fn upload(&self, image: &Image) -> wgpu::Texture {
-        self.device.create_texture_with_data(
-            &self.queue,
-            &wgpu::TextureDescriptor {
-                label: Some("palamedes texture"),
-                size: extent(image.size),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            wgpu::wgt::TextureDataOrder::LayerMajor,
-            &image.pixels,
-        )
+    /// Copies an image to the GPU, or several of the same size as the layers of one texture. `pixels` has
+    /// them one after the other. More than one layer have to be read as an array.
+    pub fn upload(&self, size: Size, layers: u32, mut pixels: Vec<u8>) -> wgpu::TextureView {
+        let (count, dimension) = match layers {
+            1 => (1, wgpu::TextureViewDimension::D2),
+            _ => (layer_count(layers), wgpu::TextureViewDimension::D2Array),
+        };
+        pixels.resize(pixels.len() / layers as usize * count as usize, 0);
+        self.device
+            .create_texture_with_data(
+                &self.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("palamedes texture"),
+                    size: wgpu::Extent3d { depth_or_array_layers: count, ..extent(size) },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::wgt::TextureDataOrder::LayerMajor,
+                &pixels,
+            )
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(dimension),
+                ..Default::default()
+            })
     }
+}
+
+/// How many layers to ask for. On the web, `wgpu` takes one layer for a plain image, and any multiple of
+/// six for a cube, and then what is read is black. An extra one avoids it.
+pub(crate) fn layer_count(needed: u32) -> u32 {
+    let count = needed.max(2);
+    if count.is_multiple_of(6) { count + 1 } else { count }
 }
 
 /// A texture that a fragment shader reads pixel by pixel.
 pub(crate) fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    layers_entry(binding, 1)
+}
+
+/// The same, for what `Gpu::upload` makes with `layers`.
+pub(crate) fn layers_entry(binding: u32, layers: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: false },
-            view_dimension: wgpu::TextureViewDimension::D2,
+            view_dimension: if layers == 1 {
+                wgpu::TextureViewDimension::D2
+            } else {
+                wgpu::TextureViewDimension::D2Array
+            },
             multisampled: false,
         },
         count: None,

@@ -24,8 +24,8 @@ pub enum RenderError {
     InvalidTexture { width: u32, height: u32, bytes: usize, max: u32 },
     /// A relief does not have the size of its image.
     InvalidRelief { image: Size, relief: Size, bytes: usize },
-    /// The images do not fit together in one texture.
-    AtlasFull { images: usize, max: u32 },
+    /// The images do not fit together in the layers of one texture.
+    AtlasFull { images: usize, max: u32, layers: u32 },
     /// A sprite uses a texture that was not given to the renderer.
     UnknownTexture { index: usize, loaded: usize },
     /// The bytes are not a 3D model we can read.
@@ -84,9 +84,9 @@ impl fmt::Display for RenderError {
                  with the size of its image and 4 bytes per pixel",
                 image.width, image.height, relief.width, relief.height
             ),
-            Self::AtlasFull { images, max } => write!(
+            Self::AtlasFull { images, max, layers } => write!(
                 f,
-                "The {images} images do not fit in one {max}x{max} texture. Remove or shrink some \
+                "The {images} images do not fit in {layers} layers of {max}x{max}. Remove or shrink some \
                  of them. Each letter of a font is an image: load fewer fonts, sizes or colors"
             ),
             Self::UnknownTexture { index, loaded } => write!(
