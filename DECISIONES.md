@@ -5,6 +5,26 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Dibujar más rápido y guardar más (`0.18.0`): pedido por MNONM, los detalles los decidió Claude, a revisar
+MNONM vio bajar los FPS del city builder y pidió retocar el motor y sumar opciones de gráficos. Se midió primero, con el reloj de
+la placa: el tiempo se iba en las esquinas de los modelos, no en los píxeles, y la ciudad se dibuja tres veces por frame.
+- **Cada modelo tiene una segunda copia en la placa, sólo con lugares y sin repetidos,** para las sombras y los rincones. Una
+  esquina de una caja son tres vértices, uno por cara, y ahí alcanza con uno. Junto con no dibujar lo que no se ve, las sombras
+  tardan entre cinco y diez veces menos. **Costo:** cerca de un 30% más de memoria por modelo, y los rincones ven cada triángulo plano, también en un árbol redondeado.
+- **Se cambia la regla de los grupos: con menos de 100 copias de un modelo, o si el grupo se ve a medias, las copias visibles se
+  mandan en cada frame,** todas juntas. Con más, se sigue usando lo que la placa ya tiene. Así una ciudad pasa de 1.200 órdenes a
+  unas 220, y el juego puede hacer grupos chicos sin pagar por eso. **Descartado:** que cada juego arme grupos de varios tamaños,
+  como hacía el city builder. **Costo:** en esa ciudad, unos 250 KB por frame como mucho.
+- **Se revisa «la versión simple se elige por grupo entero»:** ahora es por copia, porque esas copias se mandan igual.
+- **La sombra usa el mismo modelo que se ve.** **Descartado:** el simple desde más cerca. Se probó, y un techo simple apenas más
+  alto dejaba a oscuras el real.
+- **Las opciones van en `Scene::quality` y no en `Look`:** `Look` es la intención del juego, y `Quality`, lo que aguanta cada
+  computadora. **Descartado:** niveles como «alto» y «bajo» en el motor, porque qué se apaga primero depende de cada juego.
+- **En web `Storage` comprime siempre.** Suma `miniz_oxide`, que `png` ya traía: no se descarga nada nuevo. **Descartado:**
+  IndexedDB, que da más lugar pero obliga a esperar la respuesta, y cambia cómo guarda y abre cada juego. En PC sigue siendo un
+  texto que se puede leer. **Costo:** un estado de 24 MB frena el juego 0,14 s al guardar.
+- **Falta** probar todo esto en una computadora modesta.
+
 ### Piezas hechas por el juego (`0.17.0`): pedido por MNONM, los detalles los decidió Claude
 MNONM quiere calles curvas, que no salen de piezas iguales. Aprobó sumar esta parte al motor.
 - **El juego arma caras planas (`Shape`) y las pone en un grupo.** Siguen la regla de los grupos: se mandan una sola vez, y

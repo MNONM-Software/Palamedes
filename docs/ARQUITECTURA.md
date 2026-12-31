@@ -179,7 +179,7 @@ Se separa en tres casos:
 - Un `.glb` puede traer muchos modelos, por nombre, que comparten imágenes. Un material que empieza con `tint` toma el color
   de cada copia.
 - **Un frame con escena se dibuja en pasos:**
-  1. Lo que el sol ve, a una textura de distancias de 2048×2048: son las sombras.
+  1. Lo que el sol ve, a una textura de distancias de 2048×2048, o del tamaño que pida `Quality::shadows`: son las sombras.
   2. Los faroles (`Scene::lamps`), vistos desde arriba, a una imagen de 1024×1024 alrededor de lo que mira la cámara.
   3. Con `Look::corners`, la distancia y la dirección de cada superficie, con la mitad de los píxeles. De ahí sale cuánto
      cielo ve cada una, y otro paso le saca el ruido.
@@ -188,8 +188,14 @@ Se separa en tres casos:
   6. La conversión a sRGB con el resplandor y las esquinas oscuras, a la pantalla, y encima los sprites.
 - **Lo que brilla** viaja en la transparencia de la imagen de la escena. El fondo no brilla.
 - **Lo que no se usa no se calcula:** sin `corners`, sin `glow` y sin faroles, esos pasos no se hacen.
-- **Qué se dibuja:** los grupos que están a la vista. Los que están lejos usan la versión simple de cada modelo.
-- **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 24 bytes, una sola vez.
+- **Qué se dibuja:** lo que está a la vista, y lo que está afuera si su sombra cae adentro. Cada copia que está lejos usa la
+  versión simple de su modelo, también para su sombra. Lo elige `visible.rs`, que no habla con la placa.
+- **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 24 bytes, una sola vez. Si un grupo tiene
+  menos de 100 copias de un modelo, o se ve a medias, las que se ven se juntan con las de otros grupos y viajan en cada frame: es
+  más barato que una orden por grupo.
+- **Dos copias de cada modelo:** una completa para la escena, y otra sólo con lugares para las sombras y los rincones.
+- **Calidad:** `Scene::quality` cambia el tamaño de las sombras, las muestras por píxel, los píxeles de la escena y desde dónde
+  se usan los modelos simples. Los sprites van siempre con todos los píxeles de la ventana.
 - **Piezas del juego:** un grupo también puede llevar un `Shape`, con caras planas de cualquier forma sin esquinas hacia adentro.
   Se mandan una sola vez, en una orden por grupo, y no tienen versión simple. Sus materiales se cargan al empezar, con
   `Textures::add_material`.
@@ -248,7 +254,7 @@ se acelera al volver.
 - `Storage` guarda textos con un nombre. Un nombre lleva sólo letras, números, `-` y `_`: nunca es un camino a otra carpeta.
 - En PC, cada juego tiene su carpeta en la de datos del usuario. Se escribe un archivo aparte y después se cambia por el
   anterior.
-- En web usa `localStorage`, con unos 5 millones de letras por sitio.
+- En web usa `localStorage`, con unos 5 millones de letras por sitio. Va comprimido, con 15 bits en cada letra (`packing.rs`).
 
 ### Modo desarrollo: herramientas encima del juego
 *(Elegido por MNONM.)*

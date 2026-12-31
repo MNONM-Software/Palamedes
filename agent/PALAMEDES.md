@@ -178,8 +178,8 @@ normales, UV e imágenes PNG cuadradas de 512 píxeles. Conviene un solo archivo
 
 ```rust
 use palamedes_render::{
-    Camera3d, Color, Corners, Group, Hit, Instance, Look, Model, ModelId, RenderError, Scene, Size, Sun, Textures,
-    Vec2, Vec3,
+    Camera3d, Color, Corners, Group, Hit, Instance, Look, Model, ModelId, Quality, RenderError, Scene, Size, Sun,
+    Textures, Vec2, Vec3,
 };
 
 fn load_house(textures: &mut Textures, glb: &[u8]) -> Result<ModelId, RenderError> {
@@ -211,6 +211,7 @@ fn scene(blocks: &[Group], cars: Vec<Instance>) -> Scene {
         lamps: vec![], // luces chicas cerca del piso, como las de una calle
         view_distance: 1500.0,
         look: Look { corners: Some(Corners { strength: 1.0, reach: 3.0 }), ..Look::default() },
+        quality: Quality::default(), // la mejor. Conviene que la elija quien juega
     }
 }
 
@@ -224,6 +225,11 @@ fn under_the_mouse(scene: &Scene, mouse: Vec2, window: Size) -> (Option<Hit>, Op
 y `vignette`. Un material con emisión brilla, y `Instance::lit` lo prende o apaga: con eso se encienden las ventanas de noche. En
 un `Lamp`, `walls` son los metros hasta la pared de cada lado (-X, -Z, +X, +Z), y `turn` las gira. Para un día que pasa, el juego cambia el `Sun`, el
 color de fondo y el `Look` en cada frame. Cada parte cuesta trabajo de la placa: medir, y dejar que se pueda apagar.
+
+**Para computadoras modestas,** `Quality` tiene `shadows` (2048, 1024 o 0 para apagarlas), `smooth` (los bordes suaves), `scale` (la
+parte de los píxeles que tiene la escena) y `detail` (acerca los modelos simples). Junto con apagar `corners` y `glow` alcanza
+para un menú de gráficos. Lo que más ahorra suele ser `scale`; `smooth` cuesta poco y se nota mucho. Se puede cambiar mientras se
+juega, y se guarda con `Storage`.
 
 Lo que no sale de copiar un modelo, como una calle con curvas o un muro, lo arma el juego con caras planas:
 
@@ -317,7 +323,7 @@ fn best_score(score: u32) -> Result<u32, PlatformError> {
 
 - **Cuándo:** cada tanto desde `ticked`, y en `closed`. En web `closed` puede no llegar.
 - **Versiones:** guardar un número de versión al lado del estado. Si una partida vieja no se puede abrir, avisar y conservarla.
-- **Límite:** el navegador da unos 5 millones de letras por sitio. Si no entra, `save` da un error: mostrarlo.
+- **Límite:** el navegador da unos 5 millones de letras por sitio, y el motor comprime: entran unos 80 MB de JSON. Si no entra, `save` da un error: mostrarlo.
 
 ## Comprobar sin jugar
 - **Tests en `sim`:** partidas enteras en milisegundos. Conviene probar cada regla, y que una partida grabada se repita

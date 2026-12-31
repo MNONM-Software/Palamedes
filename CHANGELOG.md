@@ -2,6 +2,19 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.18.0 (31/12/2026)
+- `palamedes-render`: una escena grande se dibuja entre 1,6 y 2,3 veces más rápido, con la misma imagen. No hay que hacer nada:
+  - Las sombras y los rincones usan una copia liviana de cada modelo, sólo con los lugares de sus esquinas.
+  - No se dibuja lo que da sombra fuera de la pantalla, ni las copias que no se ven de un grupo que se ve a medias.
+  - Las copias del mismo modelo que están en grupos distintos se dibujan juntas.
+- `Scene::quality` dice cuánto trabajo se le da a la placa: `shadows`, `smooth`, `scale` y `detail`. Es para que cada jugador elija.
+- La versión simple de un modelo se elige por copia, y no por grupo entero.
+- `palamedes-platform`: en el navegador, `Storage` comprime lo que guarda. Un estado en JSON ocupa unas diecisiete veces menos. Lo
+  guardado con versiones anteriores se sigue abriendo.
+
+**Cómo migrar:** una `Scene` necesita `quality: Quality::default()`. Como la versión simple aparece justo a la distancia de
+`with_far`, y antes esperaba a que todo el grupo estuviera lejos, puede hacer falta una distancia mayor. Un juego 2D no cambia.
+
 ## 0.17.0 (31/12/2026)
 - `palamedes-render`: un juego puede hacer sus propias piezas mientras corre, como una calle con curvas o el muro de un patio.
   `Shape::polygon` suma una cara plana, y `Group::with_shape` la dibuja junto con las copias de los modelos, con las mismas luces

@@ -127,3 +127,22 @@ En PC, ventana de 1280×720, NVIDIA RTX 3070 y monitor de 165 Hz, que es el máx
 
 La caída no aparece con diez veces más casas, así que no es por la cantidad. No se buscó la causa. **Falta medir** en una
 placa modesta y, con placa, en el navegador.
+
+## 3D: una ciudad con sombras y rincones, antes y después de la `0.18.0` (31/12/2026)
+En Chrome, con una RTX 3070 y un i7-8700, a 1920×1080 y sin el tope del monitor. Una ciudad de un juego, con 2.895 edificios, en
+pausa. El tiempo de la placa se midió con `EXT_disjoint_timer_query_webgl2`.
+
+| | De cerca, `0.17.0` | De cerca, `0.18.0` | De lejos, `0.17.0` | De lejos, `0.18.0` |
+|---|---|---|---|---|
+| Frame entero | 13,5 ms (74 FPS) | 5,8 ms (172 FPS) | 11,3 ms (88 FPS) | 7,2 ms (139 FPS) |
+| Placa: sombras | 3,0 ms | 0,2 ms | 2,0 ms | 0,4 ms |
+| Placa: rincones | 2,1 ms | 0,3 ms | 1,8 ms | 0,4 ms |
+| Placa: escena | 3,1 ms | 1,6 ms | 2,6 ms | 2,4 ms |
+| Procesador | 2,8 ms | 1,2 ms | 2,8 ms | 1,9 ms |
+| Órdenes | 1.322 | 206 | 1.193 | 225 |
+| Triángulos | 5,9 millones | 1,1 millones | 3,7 millones | 2,2 millones |
+
+**Qué ahorra cada opción,** en 3840×2160, sobre 5,7 ms de placa: sin sombras 0,6; sin rincones 0,8; sin bordes suaves 0,6; con el 75% de los
+píxeles 1,2, y con el 50%, 2,1. **No se midió** en una placa modesta, donde los píxeles pesan más.
+
+**Lo guardado en el navegador:** un estado de 23,6 millones de letras ocupa 1,36 millones, y guardarlo frena el juego 0,14 s.
