@@ -77,8 +77,31 @@ fn load(textures: &mut Textures, png: &[u8]) -> Result<TextureId, RenderError> {
 }
 ```
 
-Se dibujan al tamaño que tienen: para otro tamaño hace falta otra imagen. Entran todas juntas en una textura de 2048×2048.
+Se dibujan al tamaño que tienen, salvo que se pida otro. Entran todas juntas en una textura de 2048×2048.
 Antes de tener arte alcanza con formas hechas por código.
+
+Con un solo píxel blanco sale cualquier rectángulo: paneles, barras y botones.
+
+```rust
+use palamedes_render::{Color, Image, Size, Sprite, TextureId, Textures, Vec2};
+
+fn load_pixel(textures: &mut Textures) -> TextureId {
+    textures.add(Image { size: Size { width: 1, height: 1 }, pixels: vec![255; 4] })
+}
+
+/// Una barra que se vacía hacia la izquierda.
+fn life_bar(pixel: TextureId, center: Vec2, part: f32) -> [Sprite; 2] {
+    let size = Vec2::new(60.0, 6.0);
+    let full = Vec2::new(size.x * part, size.y);
+    let left = center - Vec2::new((size.x - full.x) / 2.0, 0.0);
+    [
+        Sprite::new(pixel, center).sized(size).colored(Color::rgb(20, 20, 20).with_alpha(160)),
+        Sprite::new(pixel, left).sized(full).colored(Color::rgb(200, 60, 50)),
+    ]
+}
+```
+
+`colored` multiplica los colores de la imagen: el blanco toma cualquier color, y `Color::WHITE` no cambia nada.
 
 ## Textos
 Una `Font` es una tipografía con un tamaño y un color. Se carga con las imágenes, y cada texto son sprites.
@@ -108,8 +131,10 @@ fn sign(font: &Font, text: &str, center: Vec2) -> Vec<Sprite> {
 ```
 
 - **Tipografías pixeladas propias:** `Font::pixel`, con el tamaño para el que se dibujó. En otro tamaño se deforman.
+- **Grosor:** `Font::weighted`, con una tipografía variable. 400 es normal y 700, negrita.
+- **Otros colores:** cargarla en blanco y pintar cada letra con `Sprite::colored`. No ocupa más lugar.
 - **Símbolos:** los de Europa occidental, con tildes y Ñ. Uno que falte se ve como un recuadro.
-- **Lugar:** cada letra es una imagen de la misma textura de 2048×2048. Cargar sólo los tamaños y colores que se usan.
+- **Lugar:** cada letra es una imagen de la misma textura de 2048×2048. Cargar sólo los tamaños que se usan.
 - **Nitidez:** el texto crece con el arte. Con un `min_visible_height` chico, los bordes suaves se ven pixelados.
 - Con luces, los textos van en `Frame::unlit`. Anotar cada tipografía en `CREDITOS.md`.
 
@@ -237,6 +262,26 @@ sonido arranca con la primera tecla.
 ## Pantallas y pausa
 Inicio, partida, pausa y final son un `enum` en el estado. `step` mira en cuál está y avanza sólo lo que corresponde.
 
+## Guardar la partida
+`Storage` guarda textos con un nombre. El estado ya se puede escribir como JSON, porque `Simulation` lo pide.
+
+```rust
+use palamedes_platform::{PlatformError, Storage};
+
+fn best_score(score: u32) -> Result<u32, PlatformError> {
+    let storage = Storage::new("ghosts")?; // el nombre del juego
+    let before = storage.load("best")?.and_then(|text| text.parse().ok()).unwrap_or(0);
+    if score > before {
+        storage.save("best", &score.to_string())?;
+    }
+    Ok(score.max(before))
+}
+```
+
+- **Cuándo:** cada tanto desde `ticked`, y en `closed`. En web `closed` puede no llegar.
+- **Versiones:** guardar un número de versión al lado del estado. Si una partida vieja no se puede abrir, avisar y conservarla.
+- **Límite:** el navegador da unos 5 millones de letras por sitio. Si no entra, `save` da un error: mostrarlo.
+
 ## Comprobar sin jugar
 - **Tests en `sim`:** partidas enteras en milisegundos. Conviene probar cada regla, y que una partida grabada se repita
   igual.
@@ -245,5 +290,4 @@ Inicio, partida, pausa y final son un `enum` en el estado. `step` mira en cuál 
   las herramientas.
 
 ## Lo que no hay
-Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick, música en bucle, guardar la partida ni
-multijugador. Lo que haga falta se resuelve en el juego, y se anota para proponerlo en el motor.
+Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick, música en bucle ni multijugador. Lo que haga falta se resuelve en el juego, y se anota para proponerlo en el motor.

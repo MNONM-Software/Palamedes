@@ -120,8 +120,8 @@ Se separa en tres casos:
   distingue una bala rápida de un teletransporte corto.
 
 ### Cómo llega un sprite a la pantalla
-- Las imágenes se copian a la GPU una sola vez, al arrancar. En cada frame viajan sólo la cámara y 32
-  bytes por sprite: posición, tamaño, lugar en el atlas y giro.
+- Las imágenes se copian a la GPU una sola vez, al arrancar. En cada frame viajan sólo la cámara y los
+  datos de cada sprite: posición, tamaño, lugar en el atlas, giro y color.
 - **El motor junta todas las imágenes en un atlas al arrancar** *(elegido por MNONM)*. Agregar un sprite
   es agregar un PNG, y el juego no se entera de que hay un atlas.
 - Todos los sprites de un frame salen en **una sola orden de dibujo**, en el orden en que los da el
@@ -141,12 +141,16 @@ Se separa en tres casos:
   dibujo y no por píxel de la pantalla, así un sprite girado no tiene píxeles inclinados. Costo aceptado:
   las líneas de un píxel se cortan en algunos ángulos.
 
+- **Tamaño y color** *(decidido por Claude, a revisar)*. `Sprite::sized` lo estira y `Sprite::colored` multiplica sus colores.
+  Un píxel blanco sirve para cualquier rectángulo.
+
 ### Textos
 *(Elegido por MNONM.)*
 - `Font` es una tipografía con un tamaño y un color. Al cargarla, cada letra se dibuja una vez y entra al atlas. Un texto
   son sprites comunes, que salen en la misma orden de dibujo.
 - Se carga desde el TTF u OTF. Las pixeladas llevan bordes duros y el tamaño para el que se dibujaron, por un número
   entero; las demás, bordes suaves y cualquier tamaño.
+- `Font::weighted` elige el grosor de una tipografía variable.
 - El motor trae Jersey 10. Una letra que falta se ve como un recuadro, para que no pase desapercibida.
 - **Costos aceptados:** cada tamaño y color ocupa lugar en el atlas, y las letras no se acomodan de a pares (kerning).
 
@@ -227,6 +231,15 @@ se acelera al volver.
 - Al repetirlas, el motor dice en qué segundo se desvió. Llegar al tick exacto queda para el modo
   desarrollo.
 - Grabar es opcional: `Session::recorded` en lugar de `Session::new`.
+- **Las fotos ocupan 64 MB como mucho** *(decidido por Claude, a revisar)*. Al pasarse queda una de cada dos, y desde ahí se
+  sacan cada el doble de tiempo. Las acciones se guardan siempre enteras, así que la partida se repite igual.
+
+### Guardar entre partidas
+*(Decidido por Claude, a revisar por MNONM.)*
+- `Storage` guarda textos con un nombre. Un nombre lleva sólo letras, números, `-` y `_`: nunca es un camino a otra carpeta.
+- En PC, cada juego tiene su carpeta en la de datos del usuario. Se escribe un archivo aparte y después se cambia por el
+  anterior.
+- En web usa `localStorage`, con unos 5 millones de letras por sitio.
 
 ### Modo desarrollo: herramientas encima del juego
 *(Elegido por MNONM.)*
@@ -280,7 +293,7 @@ juego (PC o web) ──WebSocket──► palamedes dev ◄──WebSocket──
 
 **Marcas:** "Mark this moment" pausa y pide una nota. Crea `marks/001/` con la nota, lo seleccionado, las
 perillas, el estado, una captura sin las herramientas y la partida desde el inicio. Por eso en modo
-desarrollo se graba siempre. Van a git, y se borran al resolverlas.
+desarrollo se graba siempre. Van a git, y se borran al resolverlas. De las grabaciones de más de 10 MB quedan las dos últimas.
 
 ### Publicar
 *(Elegido por MNONM.)*

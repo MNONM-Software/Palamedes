@@ -2,6 +2,20 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.15.0 (31/12/2026)
+- `palamedes-platform`: `Storage` guarda y lee textos entre una partida y otra: en la carpeta del usuario en PC, y en el
+  navegador en web.
+- `palamedes-render`: `Sprite::sized` y `Sprite::colored` cambian el tamaño y el color al dibujar. Con una imagen de un píxel
+  blanco sale cualquier rectángulo, y con una tipografía blanca, textos de cualquier color. `Font::weighted` elige el grosor
+  de una tipografía variable. `Color::WHITE` y `Color::with_alpha`.
+- `palamedes-core`: una partida grabada ocupa como mucho 64 MB en fotos del estado. Pasado eso, guarda la mitad y las saca
+  cada el doble de tiempo. `Entities::clean` tarda según lo que cambió, y no según cuántas entidades hay.
+- `palamedes-cli`: de las marcas con grabaciones de más de 10 MB, se conservan sólo las dos últimas grabaciones.
+
+**Cómo migrar:** `Session::recording` ahora devuelve la grabación y no una referencia: donde se guardaba con `.clone()`, ya no
+hace falta. Un `Sprite` escrito campo por campo necesita `size: None` y `color: Color::WHITE`. Con `Sprite::new` no hay que
+cambiar nada.
+
 ## 0.14.0 (31/12/2026)
 - `palamedes-render`: 3D. `Frame::scene` dibuja modelos `.glb` con un sol, sombras y bruma, debajo de los sprites. Los
   modelos se cargan con `Model::from_glb` y `Textures::add_model`. `Scene::pick` dice qué hay bajo el mouse.

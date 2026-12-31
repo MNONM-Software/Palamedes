@@ -5,6 +5,25 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Lo que se sumó en la `0.15.0`: decidido por Claude, a revisar por MNONM
+MNONM pidió avanzar sin consultarle y dejar las decisiones acá. Todo lo pide el city builder.
+- **Guardar es `Storage`: textos con un nombre, y nada más.** El juego decide qué guarda y cuándo. En PC va a la carpeta de
+  datos del usuario, y primero a un archivo aparte, para no perder lo anterior si se corta la luz. **Descartado:** que el motor
+  guarde solo el estado de `Session`, porque cada juego tiene que poder abrir partidas viejas a su manera.
+  **Costo:** en web el navegador da unos 5 millones de letras por sitio. Un estado más grande da un error, y el juego lo avisa.
+  Alcanza con comprimir o con otro lugar del navegador (IndexedDB) cuando haga falta.
+- **Se declara `web-sys`,** que ya estaba aprobado y que `winit` ya traía. No se suma ningún crate nuevo.
+- **Un sprite puede tener otro tamaño y otro color.** Con un píxel blanco se dibujan paneles, barras y botones sin sumar una
+  interfaz al motor. **Descartado:** una textura por cada color y tamaño, que llenaba el atlas, y sumar paneles y botones al
+  motor, que conviene decidir cuando los pida un segundo juego. **Costo:** 12 bytes más por sprite.
+- **Una tipografía variable elige su grosor (`Font::weighted`).** **Descartado:** un archivo por grosor. Se activa una parte de
+  `ab_glyph` que estaba apagada.
+- **Las partidas grabadas tienen un tope de 64 MB en fotos.** Un estado de varios MB por segundo llenaba la memoria. Al llegar
+  al tope queda una foto de cada dos. **Costo:** en partidas largas se sabe con menos precisión cuándo se desvió una repetición.
+- **De las marcas grandes quedan dos grabaciones,** como pidió MNONM. La nota, la captura y el estado quedan siempre.
+- **No se sumaron modelos hechos por código.** Las calles, zonas y vistas salen de piezas de Blender en una grilla.
+  **Se revisa** si un juego necesita terreno con relieve o caminos con curvas.
+
 ### Cómo se dibuja el 3D
 MNONM pidió avanzar sin consultarle y ver un informe al final. Lo decidió Claude, y **MNONM lo aprobó el mismo día, después de
 probarlo en su PC:**
