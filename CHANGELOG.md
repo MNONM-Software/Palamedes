@@ -2,7 +2,7 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
-## Sin publicar
+## 0.14.0 (31/12/2026)
 - `palamedes-render`: 3D. `Frame::scene` dibuja modelos `.glb` con un sol, sombras y bruma, debajo de los sprites. Los
   modelos se cargan con `Model::from_glb` y `Textures::add_model`. `Scene::pick` dice qué hay bajo el mouse.
 - `palamedes-platform`: `Mouse::scrolled`, la ruedita.

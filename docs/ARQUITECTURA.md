@@ -8,7 +8,7 @@ Cada punto está en una de tres secciones:
 - **Propuesto, sin decidir:** ideas que surgieron en la charla y que MNONM todavía no aprobó.
 - **Abierto:** preguntas sin respuesta.
 
-Última actualización: 31/12/2026: escenas 3D, a revisar por MNONM.
+Última actualización: 31/12/2026: escenas 3D, aprobadas por MNONM.
 
 ## Decidido por MNONM
 
@@ -169,7 +169,7 @@ Se separa en tres casos:
   doble del color propio; lo que pase de ahí se pierde. No hay sombras proyectadas.
 
 ### Escenas 3D
-*(Decidido por Claude el 31/12/2026, a revisar por MNONM. El motivo de cada parte está en `DECISIONES.md`.)*
+*(Decidido por Claude y aprobado por MNONM el 31/12/2026. El motivo de cada parte está en `DECISIONES.md`.)*
 - `Frame::scene` tiene la cámara, el sol, los grupos quietos, lo que se mueve y hasta dónde se ve. Los sprites van encima.
 - Una unidad es un metro. X a la derecha, Y arriba y Z hacia quien mira: el piso es XZ.
 - Un `.glb` puede traer muchos modelos, por nombre, que comparten imágenes. Un material que empieza con `tint` toma el color

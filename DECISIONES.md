@@ -6,7 +6,8 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 ## 31/12/2026
 
 ### Cómo se dibuja el 3D
-MNONM pidió avanzar sin consultarle y ver un informe al final. **Decidido por Claude, a revisar por MNONM:**
+MNONM pidió avanzar sin consultarle y ver un informe al final. Lo decidió Claude, y **MNONM lo aprobó el mismo día, después de
+probarlo en su PC:**
 - **Lo quieto va en grupos (`Group`) que se mandan a la placa una sola vez.** Cambiar algo es rehacer su grupo.
   **Descartado:** mandar todo en cada frame, como los sprites, que con 100.000 copias son 2,4 MB por frame.
 - **Todas las imágenes de los modelos miden 512×512 y van en una textura con capas.** Así se repiten sin costuras y cada

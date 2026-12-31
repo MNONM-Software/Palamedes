@@ -1,6 +1,6 @@
 # Qué puede hacer Palamedes
 
-Al día con la **0.13.0**. Si el `CHANGELOG.md` del motor tiene una versión más nueva, leer lo que se sumó.
+Al día con la **0.14.0**. Si el `CHANGELOG.md` del motor tiene una versión más nueva, leer lo que se sumó.
 
 | Está | Detalle |
 |---|---|
