@@ -2,6 +2,20 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.16.0 (31/12/2026)
+- `palamedes-render`: más luz en el 3D. `Scene::look` reúne lo que cambia el aspecto, y todo se puede apagar:
+  - `Corners`: los rincones reciben menos luz de alrededor, y las cosas apoyan en el piso.
+  - `Clouds` y `Haze`: sombras de nubes que se mueven, y bruma que se queda cerca del piso.
+  - `glow`: lo que brilla desparrama luz alrededor.
+  - `exposure`, `contrast`, `saturation` y `vignette`: brillo, contraste, color y esquinas oscuras.
+- `Scene::lamps`: miles de luces chicas cerca del piso, como las de una calle. `Lamp::walls` dice dónde las frenan las paredes.
+- Los materiales con emisión de un `.glb` brillan. `Instance::lit` los prende y apaga en cada copia.
+- `Sun::ground`: el color de la luz que devuelve el piso. Las sombras tienen el borde más suave.
+
+**Cómo migrar:** una `Scene` necesita `lamps: vec![]` y `look: Look::default()`, y un `Sun`, `ground`: con el mismo color que
+`ambient`, la luz de alrededor queda pareja. Una `Instance` escrita campo por campo necesita `lit: 1.0`; con `Instance::new` no
+hay que cambiar nada. Si un modelo ya traía emisión, ahora se ve: se apaga con `.lit(0.0)`. Un juego 2D no cambia.
+
 ## 0.15.0 (31/12/2026)
 - `palamedes-platform`: `Storage` guarda y lee textos entre una partida y otra: en la carpeta del usuario en PC, y en el
   navegador en web.

@@ -220,6 +220,11 @@ fn under_the_mouse(scene: &Scene, mouse: Vec2, window: Size) -> (Option<Hit>, Op
 }
 ```
 
+`Look` también tiene `clouds` (sombras de nubes), `haze` (bruma baja), `glow` (resplandor), `exposure`, `contrast`, `saturation`
+y `vignette`. Un material con emisión brilla, y `Instance::lit` lo prende o apaga: con eso se encienden las ventanas de noche. En
+un `Lamp`, `walls` son los metros hasta la pared de cada lado (-X, -Z, +X, +Z). Para un día que pasa, el juego cambia el `Sun`, el
+color de fondo y el `Look` en cada frame. Cada parte cuesta trabajo de la placa: medir, y dejar que se pueda apagar.
+
 `Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. No hay transparencias ni animaciones, y con
 escena no se usa `lighting`.
 

@@ -8,7 +8,7 @@ Cada punto está en una de tres secciones:
 - **Propuesto, sin decidir:** ideas que surgieron en la charla y que MNONM todavía no aprobó.
 - **Abierto:** preguntas sin respuesta.
 
-Última actualización: 31/12/2026: escenas 3D, aprobadas por MNONM.
+Última actualización: 31/12/2026: luz de las escenas 3D, aprobada por MNONM.
 
 ## Decidido por MNONM
 
@@ -180,14 +180,20 @@ Se separa en tres casos:
   de cada copia.
 - **Un frame con escena se dibuja en pasos:**
   1. Lo que el sol ve, a una textura de distancias de 2048×2048: son las sombras.
-  2. La escena, con luz lineal y cuatro muestras por píxel.
-  3. La conversión a sRGB, a la pantalla, y encima los sprites.
+  2. Los faroles (`Scene::lamps`), vistos desde arriba, a una imagen de 1024×1024 alrededor de lo que mira la cámara.
+  3. Con `Look::corners`, la distancia y la dirección de cada superficie, con la mitad de los píxeles. De ahí sale cuánto
+     cielo ve cada una, y otro paso le saca el ruido.
+  4. La escena, con luz lineal y cuatro muestras por píxel. Acá entran las nubes, la bruma y el tono.
+  5. Con `Look::glow`, lo que brilla va a una imagen chica y se desparrama en dos pasos.
+  6. La conversión a sRGB con el resplandor y las esquinas oscuras, a la pantalla, y encima los sprites.
+- **Lo que brilla** viaja en la transparencia de la imagen de la escena. El fondo no brilla.
+- **Lo que no se usa no se calcula:** sin `corners`, sin `glow` y sin faroles, esos pasos no se hacen.
 - **Qué se dibuja:** los grupos que están a la vista. Los que están lejos usan la versión simple de cada modelo.
 - **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 24 bytes, una sola vez.
 - **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
   la contiene. Se calcula en el procesador.
 - **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
-- **Límites:** sin transparencias, sin relieve en las imágenes, una sola luz, sin animaciones. Una caja no sabe de patios ni
+- **Límites:** sin transparencias, sin relieve en las imágenes, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
   huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.
 - **Trampa de `wgpu` en web:** una textura con 6, 12 o 18 capas se toma por un cubo y se ve negra. El motor agrega una.
 

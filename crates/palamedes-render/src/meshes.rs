@@ -1009,10 +1009,11 @@ fn depth_attachment(
 }
 
 /// The scene is drawn as light, and `clear_value` gives the sRGB numbers.
+/// Without alpha: in the scene it says what shines by itself, and the background does not.
 fn linear_clear(color: crate::Color) -> wgpu::Color {
-    let wgpu::Color { r, g, b, a } = clear_value(color);
+    let wgpu::Color { r, g, b, .. } = clear_value(color);
     let light = |value: f64| f64::from(to_linear(value as f32));
-    wgpu::Color { r: light(r), g: light(g), b: light(b), a }
+    wgpu::Color { r: light(r), g: light(g), b: light(b), a: 0.0 }
 }
 
 #[cfg(test)]

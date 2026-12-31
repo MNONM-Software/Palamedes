@@ -3,8 +3,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use palamedes_render::{
-    Camera, Camera3d, Color, Frame, Group, Image, Instance, Light, Lighting, Look, Model,
-    RenderError, Scene, Size, Sprite, Sun, Textures, Vec2, Vec3,
+    Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Light,
+    Lighting, Look, Model, RenderError, Scene, Size, Sprite, Sun, Textures, Vec2, Vec3,
 };
 
 const SIZE: Size = Size { width: 80, height: 60 };
@@ -20,7 +20,7 @@ fn capture(textures: &Textures, frame: &Frame) -> Result<Image, RenderError> {
 }
 
 /// A `.glb` with one flat square, looking up, for each `(name, half of its side, color)`. All of
-/// them use the same image, if there is one, repeated twice on each side.
+/// them use the same image, if there is one, repeated twice on each side. A `lamp` shines by itself.
 fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
     let mut data = Vec::new();
     let (mut nodes, mut meshes, mut materials) = (vec![], vec![], vec![]);
@@ -57,8 +57,9 @@ fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
             r#"{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{place}}},"indices":{indices},"material":{index}}}]}}"#
         ));
         let texture = if png.is_some() { r#","baseColorTexture":{"index":0}"# } else { "" };
+        let shine = if *name == "lamp" { r#""emissiveFactor":[1,1,1],"# } else { "" };
         materials.push(format!(
-            r#"{{"name":"{name}","pbrMetallicRoughness":{{"baseColorFactor":[{r},{g},{b},1],"metallicFactor":0{texture}}}}}"#
+            r#"{{"name":"{name}",{shine}"pbrMetallicRoughness":{{"baseColorFactor":[{r},{g},{b},1],"metallicFactor":0{texture}}}}}"#
         ));
     }
     let images = png.map_or(String::new(), |png| {
@@ -281,6 +282,147 @@ fn what_is_far_fades_into_the_background() {
     scene(&mut frame).view_distance = 101.0;
     let image = capture(&textures, &frame).expect("capture");
     assert!(close(at(&image, 40, 30), [SKY.r, SKY.g, SKY.b]), "{:?}", at(&image, 40, 30));
+}
+
+/// A gray floor of 80 meters, and something else of 10 meters, seen from above.
+fn floor_and(name: &str) -> (Textures, Group, palamedes_render::ModelId) {
+    let mut textures = Textures::new();
+    let bytes = glb(&[("floor", 40.0, GRAY), (name, 5.0, GRAY)], None);
+    let mut models = Model::from_glb(&bytes).expect("models");
+    let [floor, other] =
+        ["floor", name].map(|name| textures.add_model(models.remove(name).expect("a model")));
+    (textures, Group::new(vec![Instance::new(floor, Vec3::ZERO)]), other)
+}
+
+/// Without sun, only what each test adds is seen.
+fn at_night(groups: Vec<Group>) -> Frame {
+    let mut frame = above(groups);
+    scene(&mut frame).sun.intensity = 0.0;
+    frame.clear_color = BLACK;
+    frame
+}
+
+#[test]
+fn a_corner_gets_less_light_from_around() {
+    let (textures, floor, roof) = floor_and("roof");
+    let roof = Group::new(vec![Instance::new(roof, Vec3::new(0.0, 2.0, 0.0))]);
+    let mut frame = at_night(vec![floor, roof]);
+    scene(&mut frame).sun.ambient = Color::rgb(200, 200, 200);
+    // The roof ends 4 pixels from the middle.
+    let (beside, away) = ((46, 30), (62, 30));
+    let open = capture(&textures, &frame).expect("capture");
+    assert_eq!(at(&open, beside.0, beside.1), at(&open, away.0, away.1));
+    scene(&mut frame).look.corners = Some(Corners { strength: 1.0, reach: 6.0 });
+    let shaded = capture(&textures, &frame).expect("capture");
+    let (beside, away) = (at(&shaded, beside.0, beside.1), at(&shaded, away.0, away.1));
+    assert!(beside[0] + 5 < away[0], "{beside:?} {away:?}");
+    assert!(close(away, at(&open, 62, 30)), "{away:?}");
+}
+
+#[test]
+fn clouds_cover_part_of_the_sun_and_move() {
+    let (textures, floor, _) = floor_and("other");
+    let mut frame = above(vec![floor]);
+    let clear = capture(&textures, &frame).expect("capture");
+    let mut below = |cover, shade, offset| {
+        let offset = Vec2::new(offset, 0.0);
+        scene(&mut frame).look.clouds = Some(Clouds { cover, shade, size: 20.0, offset });
+        capture(&textures, &frame).expect("capture")
+    };
+    assert_eq!(below(0.5, 0.0, 0.0), clear);
+    let some = below(0.5, 1.0, 0.0);
+    let floor = |image: &Image| {
+        let places = (12..48).flat_map(|y| (12..68).map(move |x| (x, y)));
+        places.map(|(x, y)| at(image, x, y)[0]).collect::<Vec<_>>()
+    };
+    let (low, high) = (floor(&some).into_iter().min(), floor(&some).into_iter().max());
+    assert!(low < Some(80) && high > Some(180), "{low:?} {high:?}");
+    assert_ne!(below(0.5, 1.0, 10.0), some);
+}
+
+#[test]
+fn haze_stays_near_the_floor() {
+    let (textures, floor, roof) = floor_and("roof");
+    let roof = Group::new(vec![Instance::new(roof, Vec3::new(0.0, 60.0, 0.0))]);
+    let mut frame = at_night(vec![floor, roof]);
+    let color = Color::rgb(200, 100, 50);
+    scene(&mut frame).look.haze = Some(Haze { color, distance: 0.5, height: 5.0 });
+    let image = capture(&textures, &frame).expect("capture");
+    let (high, low) = (at(&image, 40, 30), at(&image, 66, 30));
+    assert!(close(low, [200, 100, 50]), "{low:?}");
+    assert!(high[0] < 30, "{high:?}");
+}
+
+#[test]
+fn a_lamp_lights_the_floor_until_its_walls() {
+    let (textures, floor, _) = floor_and("other");
+    let mut frame = at_night(vec![floor]);
+    let dark = capture(&textures, &frame).expect("capture");
+    assert_eq!(at(&dark, 40, 30), [0; 3]);
+    let lamp = Lamp { position: Vec3::ZERO, reach: 30.0, color: WHITE, walls: None };
+    scene(&mut frame).lamps = vec![lamp];
+    let image = capture(&textures, &frame).expect("capture");
+    // To each side, 10 meters are 8 pixels.
+    let around =
+        |image: &Image| [(32, 30), (48, 30), (40, 22), (40, 38)].map(|(x, y)| at(image, x, y)[0]);
+    assert!(around(&image).iter().all(|value| *value > 80), "{:?}", around(&image));
+    assert!(at(&image, 40, 30)[0] > around(&image)[0]);
+    assert!(at(&image, 70, 30)[0] < 10);
+
+    // To -X, -Z, +X and +Z. Up on the screen is -Z.
+    let far = 1000.0;
+    for (wall, walls) in
+        [[5.0, far, far, far], [far, far, 5.0, far], [far, 5.0, far, far], [far, far, far, 5.0]]
+            .into_iter()
+            .enumerate()
+    {
+        scene(&mut frame).lamps = vec![Lamp { walls: Some(walls), ..lamp }];
+        let image = capture(&textures, &frame).expect("capture");
+        for (side, value) in around(&image).into_iter().enumerate() {
+            assert_eq!(value > 80, side != wall, "wall {wall}, side {side}: {value}");
+        }
+    }
+}
+
+#[test]
+fn what_shines_can_be_turned_off_and_spills_around() {
+    let (textures, floor, lamp) = floor_and("lamp");
+    let high = Instance::new(lamp, Vec3::new(0.0, 1.0, 0.0));
+    let mut frame = at_night(vec![floor.clone(), Group::new(vec![high.lit(0.0)])]);
+    let off = capture(&textures, &frame).expect("capture");
+    assert_eq!(at(&off, 40, 30), [0; 3]);
+    scene(&mut frame).groups = vec![floor.clone(), Group::new(vec![high])];
+    let on = capture(&textures, &frame).expect("capture");
+    assert_eq!((at(&on, 40, 30), at(&on, 47, 30)), ([255; 3], [0; 3]));
+    scene(&mut frame).look.glow = 1.0;
+    let glowing = capture(&textures, &frame).expect("capture");
+    assert!(at(&glowing, 45, 30)[0] > 10, "{:?}", at(&glowing, 45, 30));
+
+    // The background is bright, but it does not shine.
+    scene(&mut frame).groups = vec![floor];
+    frame.clear_color = WHITE;
+    let plain = capture(&textures, &frame).expect("capture");
+    scene(&mut frame).look.glow = 0.0;
+    assert_eq!(capture(&textures, &frame).expect("capture"), plain);
+}
+
+#[test]
+fn the_look_changes_the_light_and_its_colors() {
+    let (textures, floor, _) = floor_and("other");
+    let mut frame = above(vec![floor]);
+    scene(&mut frame).sun.color = Color::rgb(255, 160, 90);
+    let plain = capture(&textures, &frame).expect("capture");
+    let mut with = |look: Look| {
+        scene(&mut frame).look = look;
+        capture(&textures, &frame).expect("capture")
+    };
+    let darker = with(Look { exposure: 0.5, ..Look::default() });
+    assert!(at(&darker, 40, 30)[0] + 30 < at(&plain, 40, 30)[0]);
+    let [r, g, b] = at(&with(Look { saturation: 0.0, ..Look::default() }), 40, 30);
+    assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1, "{r} {g} {b}");
+    let round = with(Look { vignette: 0.8, ..Look::default() });
+    assert!(close(at(&round, 40, 30), at(&plain, 40, 30)));
+    assert!(at(&round, 1, 1)[0] + 10 < at(&plain, 1, 1)[0]);
 }
 
 #[test]

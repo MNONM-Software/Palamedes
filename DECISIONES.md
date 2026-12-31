@@ -5,6 +5,22 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Más luz en el 3D (`0.16.0`): propuesto por Claude y aprobado por MNONM
+A MNONM no le gustaba cómo se veía el city builder, y pidió mejorar luces y shaders. Aprobó cada paso mirando el antes y el después.
+- **La sombra de los rincones se calcula en cada frame, con la mitad de los píxeles,** a partir de la distancia y la dirección de
+  cada superficie. **Descartado:** pintarla en los modelos, que no sabe qué hay al lado. **Costo:** dibujar la escena una vez más
+  y dos pasos sobre la pantalla: menos de 2 ms por frame en una RTX 3070, a 1920×1080.
+- **El tono (brillo, contraste, color) se aplica al dibujar cada superficie.** **Descartado:** guardar la escena con más rango y
+  corregirla al final, que necesita texturas que no todos los navegadores permiten.
+- **Los faroles se dibujan vistos desde arriba en una imagen de 1024×1024,** y cada superficie la consulta. Así puede haber
+  miles. **Costo:** no dan sombra. El juego dice dónde están las paredes (`Lamp::walls`), con un rectángulo por farol.
+- **Lo que brilla usa la emisión del `.glb`, y cada copia lo prende o lo apaga.** No suma peso: viaja en un byte que estaba libre.
+- **Las nubes y los bancos de bruma salen de una cuenta, sin imágenes.** El juego los mueve, para que respeten la pausa.
+- **El borde de las sombras mezcla nueve lugares en lugar de cuatro,** porque con un sol que se mueve se notaban los saltos.
+- **Todo se puede apagar por separado,** para las placas modestas. Falta medir en una.
+- **No se sumó relieve en las imágenes de los modelos:** a la distancia de este juego, un ladrillo mide un píxel y medio.
+  **Se revisa** si un juego mira de cerca.
+
 ### Lo que se sumó en la `0.15.0`: decidido por Claude, a revisar por MNONM
 MNONM pidió avanzar sin consultarle y dejar las decisiones acá. Todo lo pide el city builder.
 - **Guardar es `Storage`: textos con un nombre, y nada más.** El juego decide qué guarda y cuándo. En PC va a la carpeta de

@@ -14,8 +14,8 @@ use examples::FrameCounter;
 use palamedes_core::Random;
 use palamedes_platform::{FrameInfo, PlatformError, WindowConfig, run};
 use palamedes_render::{
-    Camera, Camera3d, Color, Corners, Frame, Group, Image, Instance, Look, Model, RenderError,
-    Scene, Sprite, Sun, Textures, Vec2, Vec3,
+    Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Look,
+    Model, RenderError, Scene, Sprite, Sun, Textures, Vec2, Vec3,
 };
 
 const PAINTS: [Color; 4] = [
@@ -58,10 +58,22 @@ fn main() -> Result<(), PlatformError> {
             },
             groups: groups.clone(),
             moving: vec![],
-            lamps: vec![],
+            lamps: vec![Lamp {
+                position: Vec3::new(0.0, 0.0, 8.0),
+                reach: 14.0,
+                color: Color::rgb(255, 190, 110),
+                walls: None,
+            }],
             view_distance: 1500.0,
             look: Look {
                 corners: Some(Corners { strength: 1.0, reach: 3.0 }),
+                clouds: Some(Clouds { cover: 0.5, shade: 0.5, size: 60.0, offset: Vec2::ZERO }),
+                haze: Some(Haze {
+                    color: Color::rgb(206, 208, 204),
+                    distance: 200.0,
+                    height: 12.0,
+                }),
+                glow: 0.5,
                 vignette: 0.2,
                 ..Default::default()
             },
