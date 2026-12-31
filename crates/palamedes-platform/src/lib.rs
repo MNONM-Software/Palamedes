@@ -7,6 +7,8 @@ mod error;
 mod game;
 mod keyboard;
 mod mouse;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod packing;
 mod storage;
 
 use std::time::Duration;

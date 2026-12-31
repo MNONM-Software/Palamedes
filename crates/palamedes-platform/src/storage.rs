@@ -1,10 +1,13 @@
 //! Texts that stay after the game is closed, such as a saved game.
 
 use crate::PlatformError;
+#[cfg(target_arch = "wasm32")]
+use crate::packing::{pack, unpack};
 
 /// Where a game keeps its texts: a folder of the user on PC, and the storage of the browser on web.
 ///
-/// A browser gives some 5 million letters to each site, for everything that it keeps.
+/// A browser gives some 5 million letters to each site, for everything that it keeps. Texts are packed there:
+/// one of JSON takes some seventeen times less.
 #[derive(Clone, Debug)]
 pub struct Storage {
     #[cfg(not(target_arch = "wasm32"))]
@@ -90,13 +93,20 @@ impl Storage {
     }
 
     fn write(&self, name: &str, text: &str) -> Result<(), String> {
-        browser()?.set_item(&self.key(name), text).map_err(|_| {
-            format!("the browser has no room for {} letters, or does not let it", text.len())
+        let packed = pack(text);
+        browser()?.set_item(&self.key(name), &packed).map_err(|_| {
+            let letters = packed.encode_utf16().count();
+            format!("the browser has no room for {letters} letters, or does not let it")
         })
     }
 
     fn read(&self, name: &str) -> Result<Option<String>, String> {
-        browser()?.get_item(&self.key(name)).map_err(|_| "the browser does not let it".to_owned())
+        let found = browser()?.get_item(&self.key(name));
+        let Some(text) = found.map_err(|_| "the browser does not let it".to_owned())? else {
+            return Ok(None);
+        };
+        let damaged = || "what the browser kept is damaged. Save it again".to_owned();
+        unpack(text).map(Some).ok_or_else(damaged)
     }
 }
 

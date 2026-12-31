@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "examples"]
 
 [workspace.package]
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -40,6 +40,8 @@ wasm-bindgen-futures = "0.4.81"
 console_error_panic_hook = "0.1.7"
 # The storage of the browser. winit already brings it.
 web-sys = { version = "0.3.108", features = ["Storage", "Window"] }
+# To make smaller what the browser keeps. `png` already brings it.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 # Only WAV without compression: every other format makes the web build larger.
 kira = { version = "=0.12.6", default-features = false, features = ["cpal", "pcm", "wav"] }
 
