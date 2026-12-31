@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens two examples in a browser without a window, and compares them with the capture of the PC.
+# Opens some examples in a browser without a window, and compares them with the capture of the PC.
 # Compiling for the web is not enough: 0.11.0 compiled, and was black in the browser.
 #
 #   tools/check_web.sh [folder for the images]
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 out=$(realpath -m "${1:-target/check-web}")
 chrome=${CHROME:-google-chrome}
 command -v "$chrome" >/dev/null || { echo "Install Chrome, or set CHROME to its path" >&2; exit 1; }
-examples="lights text"
+examples="lights text town"
 rm -rf "$out"
 mkdir -p "$out"
 
