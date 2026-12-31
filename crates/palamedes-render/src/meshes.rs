@@ -1,7 +1,9 @@
 //! Draws the 3D scene of a frame. Built on `gpu`, next to `sprites`: they do not know each other.
 //!
 //! In three passes: how far the sun reaches (the shadows), the scene in linear light with four
-//! samples per pixel, and its conversion to the sRGB of the screen.
+//! samples per pixel, and its conversion to the sRGB of the screen. With `Look::corners` there are
+//! three more before the scene, with half of the pixels: where each surface is and where it looks,
+//! how open to the sky it is, and the same without noise.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -22,6 +24,8 @@ const MAX_IMAGE_SIDE: u32 = 2048;
 /// What every WebGL2 browser supports, less the ones that `layer_count` may add.
 const MAX_LAYERS: usize = 250;
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Of what the passes of the corners leave.
+const NEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 const SHADOW_SIDE: u32 = 2048;
@@ -29,8 +33,8 @@ const SHADOW_SIDE: u32 = 2048;
 const SHADOW_REACH: f32 = 1.2;
 const VERTEX_BYTES: u64 = 32;
 const INSTANCE_BYTES: u64 = 24;
-/// Two matrices and five vectors.
-const VIEW_BYTES: u64 = 2 * 64 + 5 * 16;
+/// Two matrices and eleven vectors.
+const VIEW_BYTES: u64 = 2 * 64 + 11 * 16;
 
 /// Where the triangles of a model are in the buffer of indices.
 struct Mesh {
@@ -63,6 +67,15 @@ struct Targets {
     /// `color`, with its samples joined.
     joined: wgpu::TextureView,
     finish: wgpu::BindGroup,
+    corners: Option<CornerTargets>,
+}
+
+/// With half of the pixels of the window. Each one is a texture and the way to read it.
+struct CornerTargets {
+    depth: wgpu::TextureView,
+    near: (wgpu::TextureView, wgpu::BindGroup),
+    noisy: (wgpu::TextureView, wgpu::BindGroup),
+    soft: (wgpu::TextureView, wgpu::BindGroup),
 }
 
 pub(crate) struct MeshRenderer {
@@ -72,7 +85,13 @@ pub(crate) struct MeshRenderer {
     view: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     surface_group: wgpu::BindGroup,
-    finish_layout: wgpu::BindGroupLayout,
+    /// Of the image that a pass leaves to the next one.
+    before_layout: wgpu::BindGroupLayout,
+    /// For a scene without corners.
+    nothing_before: wgpu::BindGroup,
+    near_pipeline: wgpu::RenderPipeline,
+    corners_pipeline: wgpu::RenderPipeline,
+    soften_pipeline: wgpu::RenderPipeline,
     shadow: wgpu::TextureView,
     shadow_pipeline: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
@@ -165,7 +184,10 @@ impl MeshRenderer {
             read(2, texture(wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2)),
             read(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
         ]);
-        let finish_layout = layout(&[texture_entry(0)]);
+        let before_layout = layout(&[texture_entry(0)]);
+        let white = Image { size: Size { width: 1, height: 1 }, pixels: vec![255; 4] };
+        let nothing = gpu.upload(&white).create_view(&Default::default());
+        let nothing_before = read_group(device, &before_layout, &nothing);
 
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("palamedes scene view"),
@@ -270,19 +292,26 @@ impl MeshRenderer {
         let scene_pipeline = pipeline(
             "vertex",
             Some(("fragment", SCENE_FORMAT)),
-            &[Some(&view_layout), Some(&surface_layout)],
+            &[Some(&view_layout), Some(&surface_layout), Some(&before_layout)],
             &copies,
             depth(Default::default()),
             SAMPLES,
         );
-        let finish_pipeline = pipeline(
-            "finish_vertex",
-            Some(("finish_fragment", format)),
-            &[None, None, Some(&finish_layout)],
-            &[],
-            None,
+        let near_pipeline = pipeline(
+            "vertex",
+            Some(("near_fragment", NEAR_FORMAT)),
+            &[Some(&view_layout)],
+            &copies,
+            depth(Default::default()),
             1,
         );
+        let over_screen = |fragment, format| {
+            let layouts = [Some(&view_layout), None, Some(&before_layout)];
+            pipeline("finish_vertex", Some((fragment, format)), &layouts, &[], None, 1)
+        };
+        let corners_pipeline = over_screen("corners_fragment", NEAR_FORMAT);
+        let soften_pipeline = over_screen("soften_fragment", NEAR_FORMAT);
+        let finish_pipeline = over_screen("finish_fragment", format);
 
         Ok(Self {
             meshes,
@@ -291,7 +320,11 @@ impl MeshRenderer {
             view,
             view_group,
             surface_group,
-            finish_layout,
+            before_layout,
+            nothing_before,
+            near_pipeline,
+            corners_pipeline,
+            soften_pipeline,
             shadow,
             shadow_pipeline,
             pipeline: scene_pipeline,
@@ -322,12 +355,17 @@ impl MeshRenderer {
 
         let view_projection = scene.camera.view_projection(size, scene.view_distance);
         let (shadow, reach) = shadow_view(scene);
-        let view = view_bytes(frame, scene, view_projection, shadow, reach);
+        let view = view_bytes(frame, scene, size, view_projection, shadow, reach);
         gpu.queue.write_buffer(&self.view, 0, &view);
 
         let targets = match self.targets.take() {
-            Some(targets) if targets.size == size => targets,
-            _ => self.create_targets(&gpu.device, size),
+            Some(targets)
+                if targets.size == size
+                    && targets.corners.is_some() == scene.look.corners.is_some() =>
+            {
+                targets
+            }
+            _ => self.create_targets(&gpu.device, size, scene.look.corners.is_some()),
         };
 
         {
@@ -342,6 +380,25 @@ impl MeshRenderer {
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.view_group, &[]);
             self.draw_copies(&mut pass, scene, &moving, shadow);
+        }
+        if let Some(corners) = &targets.corners {
+            {
+                let depth = depth_attachment(&corners.depth, wgpu::StoreOp::Discard);
+                let mut pass = begin_near_pass(encoder, &corners.near.0, Some(depth));
+                pass.set_pipeline(&self.near_pipeline);
+                pass.set_bind_group(0, &self.view_group, &[]);
+                self.draw_copies(&mut pass, scene, &moving, view_projection);
+            }
+            for (pipeline, from, to) in [
+                (&self.corners_pipeline, &corners.near, &corners.noisy),
+                (&self.soften_pipeline, &corners.noisy, &corners.soft),
+            ] {
+                let mut pass = begin_near_pass(encoder, &to.0, None);
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.view_group, &[]);
+                pass.set_bind_group(2, &from.1, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -364,10 +421,13 @@ impl MeshRenderer {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.view_group, &[]);
             pass.set_bind_group(1, &self.surface_group, &[]);
+            let before = targets.corners.as_ref().map(|corners| &corners.soft.1);
+            pass.set_bind_group(2, before.unwrap_or(&self.nothing_before), &[]);
             self.draw_copies(&mut pass, scene, &moving, view_projection);
         }
         let mut pass = Gpu::begin_pass(encoder, target, frame.clear_color);
         pass.set_pipeline(&self.finish_pipeline);
+        pass.set_bind_group(0, &self.view_group, &[]);
         pass.set_bind_group(2, &targets.finish, &[]);
         pass.draw(0..3, 0..1);
         self.targets = Some(targets);
@@ -464,8 +524,8 @@ impl MeshRenderer {
         }
     }
 
-    fn create_targets(&self, device: &wgpu::Device, size: Size) -> Targets {
-        let texture = |format, sample_count, usage| {
+    fn create_targets(&self, device: &wgpu::Device, size: Size, corners: bool) -> Targets {
+        let texture = |size, format, sample_count, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("palamedes scene"),
@@ -480,21 +540,25 @@ impl MeshRenderer {
                 .create_view(&Default::default())
         };
         let none = wgpu::TextureUsages::empty();
-        let joined = texture(SCENE_FORMAT, 1, wgpu::TextureUsages::TEXTURE_BINDING);
-        let finish = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("palamedes scene"),
-            layout: &self.finish_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&joined),
-            }],
-        });
+        let read = |size, format| {
+            let view = texture(size, format, 1, wgpu::TextureUsages::TEXTURE_BINDING);
+            let group = read_group(device, &self.before_layout, &view);
+            (view, group)
+        };
+        let half = Size { width: size.width.div_ceil(2), height: size.height.div_ceil(2) };
+        let (joined, finish) = read(size, SCENE_FORMAT);
         Targets {
             size,
-            color: texture(SCENE_FORMAT, SAMPLES, none),
-            depth: texture(DEPTH_FORMAT, SAMPLES, none),
+            color: texture(size, SCENE_FORMAT, SAMPLES, none),
+            depth: texture(size, DEPTH_FORMAT, SAMPLES, none),
             joined,
             finish,
+            corners: corners.then(|| CornerTargets {
+                depth: texture(half, DEPTH_FORMAT, 1, none),
+                near: read(half, NEAR_FORMAT),
+                noisy: read(half, NEAR_FORMAT),
+                soft: read(half, NEAR_FORMAT),
+            }),
         }
     }
 }
@@ -694,19 +758,40 @@ fn shadow_view(scene: &Scene) -> (Mat4, f32) {
     (square * turn, reach)
 }
 
-fn view_bytes(frame: &Frame, scene: &Scene, view: Mat4, shadow: Mat4, reach: f32) -> Vec<u8> {
+fn view_bytes(
+    frame: &Frame,
+    scene: &Scene,
+    size: Size,
+    view: Mat4,
+    shadow: Mat4,
+    reach: f32,
+) -> Vec<u8> {
     let light = |color: crate::Color| {
         Vec3::new(f32::from(color.r), f32::from(color.g), f32::from(color.b))
             .map(|v| to_linear(v / 255.0))
     };
-    let Scene { camera, sun, view_distance, .. } = scene;
+    let Scene { camera, sun, view_distance, look, .. } = scene;
+    let [right, up, forward] = camera.axes();
+    let half = (camera.field_of_view / 2.0).tan();
+    let aspect = size.width.max(1) as f32 / size.height.max(1) as f32;
+    let corners = look.corners.map_or(Vec4::ZERO, |corners| {
+        // The corners are calculated with half of the pixels.
+        let pixels = size.height as f32 / 4.0 / half;
+        Vec4::new(corners.strength.max(0.0), corners.reach.max(0.01), pixels, 0.0)
+    });
     let vectors = [
         camera.eye.extend(*view_distance),
         // With the size of a pixel of the shadow, in meters.
         sun.direction.normalize_or(Vec3::Y).extend(2.0 * reach / SHADOW_SIDE as f32),
         (light(sun.color) * sun.intensity).extend(0.0),
         light(sun.ambient).extend(0.0),
+        light(sun.ground).extend(0.0),
         light(frame.clear_color).extend(0.0),
+        forward.extend(0.0),
+        (right * half * aspect).extend(0.0),
+        (up * half).extend(0.0),
+        Vec4::new(look.exposure, look.contrast, look.saturation, look.vignette),
+        corners,
     ];
     let matrices = [view.to_cols_array(), shadow.to_cols_array()];
     let values = matrices.as_flattened().iter().copied();
@@ -721,6 +806,44 @@ fn sides(clip: Mat4) -> [Vec4; 6] {
 
 fn is_inside(sides: &[Vec4; 6], center: Vec3, radius: f32) -> bool {
     sides.iter().all(|side| side.dot(center.extend(1.0)) >= -radius)
+}
+
+/// To read what a pass left.
+fn read_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("palamedes scene"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(view),
+        }],
+    })
+}
+
+/// Where nothing is drawn, it is white: as far as possible.
+fn begin_near_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    depth: Option<wgpu::RenderPassDepthStencilAttachment<'_>>,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("palamedes corners"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: depth,
+        ..Default::default()
+    })
 }
 
 fn depth_attachment(
@@ -777,10 +900,12 @@ mod tests {
                 color: Color::rgb(255, 255, 255),
                 intensity: 1.0,
                 ambient: Color::rgb(0, 0, 0),
+                ground: Color::rgb(0, 0, 0),
             },
             groups: vec![],
             moving: vec![],
             view_distance: 500.0,
+            look: Default::default(),
         }
     }
 

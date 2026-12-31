@@ -3,8 +3,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use palamedes_render::{
-    Camera, Camera3d, Color, Frame, Group, Image, Instance, Light, Lighting, Model, RenderError,
-    Scene, Size, Sprite, Sun, Textures, Vec2, Vec3,
+    Camera, Camera3d, Color, Frame, Group, Image, Instance, Light, Lighting, Look, Model,
+    RenderError, Scene, Size, Sprite, Sun, Textures, Vec2, Vec3,
 };
 
 const SIZE: Size = Size { width: 80, height: 60 };
@@ -107,10 +107,17 @@ fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
 fn above(groups: Vec<Group>) -> Frame {
     let scene = Scene {
         camera: Camera3d::around(Vec3::ZERO, 100.0, 0.0, std::f32::consts::FRAC_PI_2),
-        sun: Sun { direction: Vec3::Y, color: WHITE, intensity: 1.0, ambient: BLACK },
+        sun: Sun {
+            direction: Vec3::Y,
+            color: WHITE,
+            intensity: 1.0,
+            ambient: BLACK,
+            ground: BLACK,
+        },
         groups,
         moving: vec![],
         view_distance: 1000.0,
+        look: Look::default(),
     };
     let camera = Camera { center: Vec2::ZERO, min_visible_height: 60 };
     Frame { scene: Some(scene), ..Frame::new(SKY, camera, vec![]) }

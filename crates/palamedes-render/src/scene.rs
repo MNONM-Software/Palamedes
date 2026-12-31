@@ -21,6 +21,37 @@ pub struct Scene {
     pub moving: Vec<Instance>,
     /// In meters. What is far fades into `Frame::clear_color`, and from here on it is not drawn.
     pub view_distance: f32,
+    pub look: Look,
+}
+
+/// How the light of a scene is shown. The default changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// Darkens where the light of the sky hardly enters. `None` costs nothing.
+    pub corners: Option<Corners>,
+    /// Multiplies all the light.
+    pub exposure: f32,
+    /// Above 1, what is dark gets darker, and what is bright, brighter.
+    pub contrast: f32,
+    /// With 0, everything is gray.
+    pub saturation: f32,
+    /// How dark the corners of the screen are, from 0 to 1.
+    pub vignette: f32,
+}
+
+/// The soft shade of yards, of eaves and of the foot of the walls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corners {
+    /// With 1, as much as in reality.
+    pub strength: f32,
+    /// In meters: how far something is still a wall for what is next to it.
+    pub reach: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { corners: None, exposure: 1.0, contrast: 1.0, saturation: 1.0, vignette: 0.0 }
+    }
 }
 
 /// The light that comes from the sky.
@@ -31,8 +62,10 @@ pub struct Sun {
     pub color: Color,
     /// With 1, what faces the sun shows its own colors.
     pub intensity: f32,
-    /// What reaches also the shadows.
+    /// What comes from the whole sky, and reaches also the shadows.
     pub ambient: Color,
+    /// What the floor returns, and reaches what looks down.
+    pub ground: Color,
 }
 
 /// An eye with perspective.
@@ -140,7 +173,7 @@ impl Camera3d {
     }
 
     /// Right, up and forward.
-    fn axes(&self) -> [Vec3; 3] {
+    pub(crate) fn axes(&self) -> [Vec3; 3] {
         let forward = (self.target - self.eye).normalize_or(Vec3::NEG_Z);
         let right = forward.cross(self.up()).normalize();
         [right, right.cross(forward), forward]
@@ -340,11 +373,13 @@ mod tests {
                 color: Color::rgb(255, 255, 255),
                 intensity: 1.0,
                 ambient: Color::rgb(0, 0, 0),
+                ground: Color::rgb(0, 0, 0),
             },
             groups: vec![Group::new(vec![wall(-20.0, 1), wall(0.0, 2)])],
             // Closer, but it cannot be selected.
             moving: vec![Instance::new(model(0), Vec3::new(0.0, 0.0, 10.0))],
             view_distance: 100.0,
+            look: Look::default(),
         };
         let at = |x| Ray { origin: Vec3::new(x, 1.0, 50.0), direction: Vec3::NEG_Z };
         let found = scene.pick(at(4.0)).expect("a wall");

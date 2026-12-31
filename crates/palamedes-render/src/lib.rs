@@ -36,5 +36,5 @@ pub use image::{Image, TextureId, Textures};
 pub use model::{Model, ModelId};
 #[cfg(feature = "overlay")]
 pub use overlay::Overlay;
-pub use scene::{Camera3d, Group, Hit, Instance, Ray, Scene, Sun};
+pub use scene::{Camera3d, Corners, Group, Hit, Instance, Look, Ray, Scene, Sun};
 pub use window::{WindowRenderer, WindowTarget};
