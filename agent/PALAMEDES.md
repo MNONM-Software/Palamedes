@@ -147,6 +147,53 @@ fn draw(ghost: TextureId, letter: TextureId, player: Vec2, facing: Vec2) -> Fram
 `Camera::visible_size` dice cuánto se ve, para ubicar la interfaz en los bordes. `Textures::add_with_relief` suma un mapa de
 relieve, para que cada figura se ilumine del lado de la luz.
 
+## 3D
+Una unidad es un metro. X va a la derecha, Y hacia arriba y Z hacia quien mira: el piso es XZ. Los modelos son `.glb` con
+normales, UV e imágenes PNG cuadradas de 512 píxeles. Conviene un solo archivo con todos, porque comparten las imágenes.
+
+```rust
+use palamedes_render::{
+    Camera3d, Color, Group, Hit, Instance, Model, ModelId, RenderError, Scene, Size, Sun, Textures, Vec2, Vec3,
+};
+
+fn load_house(textures: &mut Textures, glb: &[u8]) -> Result<ModelId, RenderError> {
+    let mut models = Model::from_glb(glb)?; // por nombre. glb: include_bytes!("../../assets/town.glb")
+    let mut take = |name: &str| models.remove(name).ok_or_else(|| RenderError::Model(format!("falta `{name}`")));
+    // Desde 170 metros se dibuja la versión simple.
+    Ok(textures.add_model(take("house")?.with_far(take("house_far")?, 170.0)))
+}
+
+// Una sola vez, y de nuevo sólo si algo cambia. Un grupo por cada pedazo del mapa, de unos cientos de metros.
+fn block(house: ModelId) -> Group {
+    let paint = Color::rgb(230, 200, 140); // para los materiales que empiezan con `tint`
+    Group::new(vec![Instance::new(house, Vec3::new(10.0, 0.0, -5.0)).turned(1.57).tinted(paint).tagged("house", 7)])
+}
+
+// En cada frame, para `Frame { scene: Some(scene), ..Frame::new(..) }`. Los sprites quedan encima.
+fn scene(blocks: &[Group], cars: Vec<Instance>) -> Scene {
+    Scene {
+        camera: Camera3d::around(Vec3::ZERO, 90.0, 0.5, 0.8), // qué mira, distancia, giro y altura
+        sun: Sun {
+            direction: Vec3::new(-0.6, 0.7, 0.4), // hacia el sol
+            color: Color::rgb(255, 232, 200),
+            intensity: 1.3,
+            ambient: Color::rgb(166, 178, 196),
+        },
+        groups: blocks.to_vec(), // gratis: son los mismos grupos
+        moving: cars,
+        view_distance: 1500.0,
+    }
+}
+
+fn under_the_mouse(scene: &Scene, mouse: Vec2, window: Size) -> (Option<Hit>, Option<Vec3>) {
+    let ray = scene.camera.ray(mouse, window);
+    (scene.pick(ray), ray.at_height(0.0)) // la copia con nombre, y el lugar del piso
+}
+```
+
+`Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. No hay transparencias ni animaciones, y con
+escena no se usa `lighting`.
+
 ## Teclado y mouse
 ```rust
 use palamedes_core::Vec2;
@@ -198,5 +245,5 @@ Inicio, partida, pausa y final son un `enum` en el estado. `step` mira en cuál 
   las herramientas.
 
 ## Lo que no hay
-Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick, música en bucle, guardar la partida, 3D ni
+Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick, música en bucle, guardar la partida ni
 multijugador. Lo que haga falta se resuelve en el juego, y se anota para proponerlo en el motor.

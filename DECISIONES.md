@@ -5,6 +5,22 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Cómo se dibuja el 3D
+MNONM pidió avanzar sin consultarle y ver un informe al final. **Decidido por Claude, a revisar por MNONM:**
+- **Lo quieto va en grupos (`Group`) que se mandan a la placa una sola vez.** Cambiar algo es rehacer su grupo.
+  **Descartado:** mandar todo en cada frame, como los sprites, que con 100.000 copias son 2,4 MB por frame.
+- **Todas las imágenes de los modelos miden 512×512 y van en una textura con capas.** Así se repiten sin costuras y cada
+  modelo sale en una orden. **Descartado:** el atlas, que no puede repetir, y una textura por material, que multiplica las
+  órdenes. **Costo:** 1,4 MB de placa por imagen, y 250 como máximo.
+- **Una versión simple por modelo (`with_far`), que se elige por grupo entero.** **Descartado:** elegir por copia, que obliga a
+  mandar las copias en cada frame.
+- **Un sol con sombras,** en un cuadrado alrededor de lo que mira la cámara. El génesis las dejaba para cuando un juego las
+  pidiera, y la casa aprobada por MNONM las necesita. **Costo:** dibujar todo dos veces.
+- **Bordes suaves con cuatro muestras por píxel.** **Costo:** más memoria y trabajo de la placa, sin medir en una real.
+- **Los modelos se cargan con `Textures`,** para no cambiar cómo arrancan los juegos que ya existen.
+- **Las imágenes de un `.glb` son PNG,** que el motor ya lee. **Descartado:** JPEG, que pesa menos pero suma un crate.
+- **Con escena no hay luces 2D:** es un error, no se ignora.
+
 ### El motor es público, en un repo nuevo que empieza en la `0.13.0`
 - **Motivo:** los juegos lo instalan sin credenciales, y otros pueden leerlo y usarlo. No hay soporte ni promesa de
   estabilidad.

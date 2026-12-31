@@ -8,7 +8,7 @@ Cada punto está en una de tres secciones:
 - **Propuesto, sin decidir:** ideas que surgieron en la charla y que MNONM todavía no aprobó.
 - **Abierto:** preguntas sin respuesta.
 
-Última actualización: 30/12/2026: cierre del hito 9 y decisiones para el 3D.
+Última actualización: 31/12/2026: escenas 3D, a revisar por MNONM.
 
 ## Decidido por MNONM
 
@@ -167,6 +167,25 @@ Se separa en tres casos:
 - Lo plano recibe toda la luz a cualquier distancia. Lo inclinado gana o pierde según de qué lado viene.
 - **Costos aceptados:** tres texturas del tamaño de la ventana y el doble de atlas. Las luces suman hasta el
   doble del color propio; lo que pase de ahí se pierde. No hay sombras proyectadas.
+
+### Escenas 3D
+*(Decidido por Claude el 31/12/2026, a revisar por MNONM. El motivo de cada parte está en `DECISIONES.md`.)*
+- `Frame::scene` tiene la cámara, el sol, los grupos quietos, lo que se mueve y hasta dónde se ve. Los sprites van encima.
+- Una unidad es un metro. X a la derecha, Y arriba y Z hacia quien mira: el piso es XZ.
+- Un `.glb` puede traer muchos modelos, por nombre, que comparten imágenes. Un material que empieza con `tint` toma el color
+  de cada copia.
+- **Un frame con escena se dibuja en pasos:**
+  1. Lo que el sol ve, a una textura de distancias de 2048×2048: son las sombras.
+  2. La escena, con luz lineal y cuatro muestras por píxel.
+  3. La conversión a sRGB, a la pantalla, y encima los sprites.
+- **Qué se dibuja:** los grupos que están a la vista. Los que están lejos usan la versión simple de cada modelo.
+- **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 24 bytes, una sola vez.
+- **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
+  la contiene. Se calcula en el procesador.
+- **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
+- **Límites:** sin transparencias, sin relieve en las imágenes, una sola luz, sin animaciones. Una caja no sabe de patios ni
+  huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.
+- **Trampa de `wgpu` en web:** una textura con 6, 12 o 18 capas se toma por un cubo y se ve negra. El motor agrega una.
 
 ### El juego es una función que el motor llama en cada frame
 - Recibe cuánto tiempo pasó y el tamaño de la ventana, y devuelve qué dibujar. El loop fijo del hito 4

@@ -107,3 +107,14 @@ Cuatro veces seguidas, sin otras compilaciones a la vez.
 
 Tres de cada cuatro entran en el límite. No se sabe por qué una de cada fue más lenta. Con otra sesión compilando a la vez,
 PC tardó entre 4 y 20 s, y web entre 9 y 17 s.
+
+## 3D: casas quietas (31/12/2026)
+Ejemplo `town` en Chromium, 1280×720, Intel i7-8700. Cada casa lleva un árbol, y se dibuja también en las sombras.
+
+| Casas | Procesador por frame |
+|---|---|
+| 10.000 | 0,6 ms |
+| 100.000 | 0,8 ms |
+
+El reloj del navegador es grueso: vale como orden de magnitud. **Faltan los FPS en una placa real:** esta máquina dibuja con
+el procesador, y ahí da 1 FPS con las dos cantidades.
