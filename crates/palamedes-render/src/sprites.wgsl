@@ -17,6 +17,9 @@ struct Corner {
     @location(3) @interpolate(flat, either) box: vec2f,
     // Cosine and sine of the rotation.
     @location(4) @interpolate(flat, either) turn: vec2f,
+    // Pixels of the image. `size` is what it takes in the world: the same, unless it is stretched.
+    @location(5) @interpolate(flat, either) image: vec2f,
+    @location(6) @interpolate(flat, either) color: vec4f,
 }
 
 // Moves a clip space position to the nearest whole screen pixel. The extra hundredth makes exact
@@ -33,6 +36,8 @@ fn vertex(
     @location(1) atlas_origin: vec2f,
     @location(2) size: vec2f,
     @location(3) turn: vec2f,
+    @location(4) image: vec2f,
+    @location(5) color: vec4f,
 ) -> Corner {
     // 0..3 are the corners of the square: (0,0), (1,0), (0,1) and (1,1).
     let corner = vec2f(f32(index & 1u), f32(index >> 1u));
@@ -51,6 +56,8 @@ fn vertex(
     out.size = size;
     out.box = box;
     out.turn = turn;
+    out.image = image;
+    out.color = color;
     return out;
 }
 
@@ -72,7 +79,11 @@ fn texel(in: Corner) -> vec2i {
     if any(local < vec2f(0.0)) || any(local >= in.size) {
         return vec2i(-1);
     }
-    return vec2i(in.origin + local);
+    if all(in.size == in.image) {
+        return vec2i(in.origin + local);
+    }
+    let stretched = floor((local + 0.5) * in.image / in.size);
+    return vec2i(in.origin + min(stretched, in.image - 1.0));
 }
 
 @fragment
@@ -81,7 +92,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     if place.x < 0 {
         return vec4f(0.0);
     }
-    return textureLoad(atlas, place, 0);
+    return textureLoad(atlas, place, 0) * in.color;
 }
 
 struct Surface {
@@ -96,7 +107,7 @@ fn surface(in: Corner) -> Surface {
     if place.x < 0 {
         return Surface(vec4f(0.0), vec4f(0.0));
     }
-    let color = textureLoad(atlas, place, 0);
+    let color = textureLoad(atlas, place, 0) * in.color;
     // 128 is exactly 0.
     let facing = (textureLoad(relief, place, 0).xyz * 255.0 - 128.0) / 127.0;
     let turned = vec3f(

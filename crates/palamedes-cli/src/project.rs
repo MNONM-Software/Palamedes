@@ -9,6 +9,10 @@ use serde_json::{Map, Value, json};
 
 const PINS: &str = "pinned.json";
 const MARKS: &str = "marks";
+const RECORDING: &str = "recording.json";
+/// From this size on, a recording is large, and only the newest ones are kept.
+const LARGE_RECORDING: u64 = 10 << 20;
+const LARGE_RECORDINGS: usize = 2;
 /// Folders with nothing written by a person.
 const SKIPPED: [&str; 4] = ["target", "dist", ".git", "node_modules"];
 
@@ -104,7 +108,8 @@ impl Project {
         )?;
         write_json(&folder.join("state.json"), &mark.state)?;
         if let Some(recording) = &mark.recording {
-            write(&folder.join("recording.json"), recording.as_bytes())?;
+            write(&folder.join(RECORDING), recording.as_bytes())?;
+            forget_large_recordings(&marks)?;
         }
         if let Some(image) = image {
             write(&folder.join("capture.png"), image)?;
@@ -259,6 +264,20 @@ fn find_pins(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 /// The folders whose name is a number, in order.
+/// Deletes the large recordings of the oldest marks. Their notes, states and captures stay: a game
+/// with a large state would fill the disk.
+fn forget_large_recordings(marks: &Path) -> Result<()> {
+    let large = numbered(marks)?.into_iter().rev().filter_map(|(_, mark)| {
+        let path = mark.join(RECORDING);
+        let size = fs::metadata(&path).ok()?.len();
+        (size >= LARGE_RECORDING).then_some(path)
+    });
+    for path in large.skip(LARGE_RECORDINGS) {
+        fs::remove_file(&path).map_err(|e| cannot("delete", &path, &e))?;
+    }
+    Ok(())
+}
+
 fn numbered(folder: &Path) -> Result<Vec<(u32, PathBuf)>> {
     let mut found: Vec<_> = names(folder)?
         .into_iter()
@@ -457,5 +476,25 @@ mod tests {
         assert_eq!(marks[0]["note"], "Muy rápido");
         assert_eq!(marks[0]["status"]["tick"], 9);
         assert_eq!(marks[1]["files"], json!(["mark.json", "state.json"]));
+    }
+
+    #[test]
+    fn only_the_newest_large_recordings_stay() {
+        let (temp, project) = Temp::new("large");
+        let status =
+            Status { tick: 1, paused: true, selection: None, tuning: json!({}), unsaved: vec![] };
+        let large = " ".repeat(LARGE_RECORDING as usize);
+        for recording in ["{}", &large, &large, "{}", &large] {
+            let mark = Mark {
+                note: String::new(),
+                status: status.clone(),
+                state: json!({}),
+                recording: Some(recording.into()),
+            };
+            project.add_mark(&mark, None).expect("mark");
+        }
+        let has = |number: u32| temp.0.join(format!("marks/{number:03}/{RECORDING}")).exists();
+        assert_eq!([1, 2, 3, 4, 5].map(has), [true, false, true, true, true]);
+        assert!(temp.0.join("marks/002/state.json").exists());
     }
 }

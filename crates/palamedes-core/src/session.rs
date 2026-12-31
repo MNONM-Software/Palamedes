@@ -100,7 +100,8 @@ impl<S: Simulation> Session<S> {
         self.timestep.alpha()
     }
 
-    pub fn recording(&self) -> Option<&Recording<S>> {
-        self.recording.as_ref()
+    /// The game until now. It is a whole copy: ask for it only to save it or to check it.
+    pub fn recording(&self) -> Option<Recording<S>> {
+        self.recording.as_ref().map(|recording| recording.until(&self.simulation))
     }
 }

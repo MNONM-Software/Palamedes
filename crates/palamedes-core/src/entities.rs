@@ -22,6 +22,9 @@ pub struct Entities<T> {
     places: Vec<Place<T>>,
     /// The empty places. The last one is used first.
     free: Vec<u32>,
+    /// Where somebody was born or died since the last `clean`, so that it does not walk them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    changed: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,7 +51,7 @@ impl<T> Default for Entities<T> {
 
 impl<T> Entities<T> {
     pub const fn new() -> Self {
-        Self { places: Vec::new(), free: Vec::new() }
+        Self { places: Vec::new(), free: Vec::new(), changed: Vec::new() }
     }
 
     /// Adds an entity, that exists from the next [`clean`](Self::clean) on.
@@ -60,6 +63,7 @@ impl<T> Entities<T> {
         });
         let place = &mut self.places[index as usize];
         place.content = Content::Born(entity);
+        self.changed.push(index);
         Id { index, generation: place.generation, kind: PhantomData }
     }
 
@@ -70,6 +74,7 @@ impl<T> Entities<T> {
         match std::mem::replace(&mut place.content, Content::Empty) {
             Content::Alive(entity) => {
                 place.content = Content::Dying(entity);
+                self.changed.push(id.index);
                 true
             }
             other => {
@@ -79,9 +84,13 @@ impl<T> Entities<T> {
         }
     }
 
-    /// Removes the dead and lets in the new ones. Call it once, at the end of each tick.
+    /// Removes the dead and lets in the new ones. Call it once, at the end of each tick. It costs
+    /// nothing if there are none, no matter how many entities there are.
     pub fn clean(&mut self) {
-        for (index, place) in (0..).zip(&mut self.places) {
+        // In the order of the list, and not in the one things happened.
+        self.changed.sort_unstable();
+        for index in self.changed.drain(..) {
+            let place = &mut self.places[index as usize];
             place.content = match std::mem::replace(&mut place.content, Content::Empty) {
                 Content::Dying(_) => {
                     place.generation = place.generation.wrapping_add(1);
@@ -242,6 +251,18 @@ mod tests {
         entities.spawn("d");
         entities.clean();
         assert_eq!(names(&entities), ["a", "d", "c"]);
+    }
+
+    #[test]
+    fn those_born_and_dead_in_any_order_leave_the_same_list() {
+        let mut entities = Entities::new();
+        let ids = [0, 1, 2, 3].map(|number| entities.spawn(number));
+        entities.clean();
+        entities.kill(ids[3]);
+        entities.kill(ids[1]);
+        entities.clean();
+        assert_eq!(entities.free, [1, 3], "from the first place to the last one");
+        assert!(entities.changed.is_empty());
     }
 
     #[test]

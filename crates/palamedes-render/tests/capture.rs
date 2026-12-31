@@ -276,3 +276,28 @@ fn a_turned_sprite_is_whole_and_stays_on_the_grid_of_the_art() {
         assert!(count.abs_diff(48) <= 6, "{count} pixels at step {step}");
     }
 }
+
+#[test]
+fn a_sprite_can_have_another_size_and_color() {
+    let mut textures = Textures::new();
+    let white = [255, 255, 255, 255];
+    let half = [255, 255, 255, 128];
+    let pixels = [white, half].concat();
+    let image = textures.add(Image { size: Size { width: 2, height: 1 }, pixels });
+    let sprite =
+        Sprite::new(image, Vec2::ZERO).sized(Vec2::new(6.0, 4.0)).colored(Color::rgb(255, 128, 0));
+    let frame = Frame::new(Color::rgb(0, 0, 0), CAMERA, vec![sprite]);
+    let size = Size { width: 8, height: 8 };
+    let captured = capture(&textures, &frame, size).expect("capture");
+    let at = |x: usize, y: usize| {
+        let start = (y * 8 + x) * 4;
+        [0, 1, 2].map(|channel| captured.pixels[start + channel])
+    };
+    assert_eq!(at(1, 2), [255, 128, 0], "the first pixel takes half of it");
+    assert_eq!(at(3, 5), [255, 128, 0]);
+    assert_eq!(at(4, 2)[2], 0);
+    assert!(at(4, 2)[0].abs_diff(128) <= 1, "{:?}", at(4, 2));
+    for (x, y) in [(0, 3), (7, 3), (3, 1), (3, 6)] {
+        assert_eq!(at(x, y), [0, 0, 0], "outside, at {x}, {y}");
+    }
+}

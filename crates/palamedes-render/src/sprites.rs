@@ -7,11 +7,12 @@ use glam::Vec2Swizzles;
 
 use crate::atlas::{Atlas, Region};
 use crate::gpu::{Gpu, SURFACE_FORMAT, texture_entry};
-use crate::{Frame, Picked, RenderError, Size, Sprite, Tag, Textures, Vec2};
+use crate::{Color, Frame, Picked, RenderError, Size, Sprite, Tag, Textures, Vec2};
 
-/// Center, atlas origin, size, and cosine and sine of the rotation of a sprite, as four `vec2f`.
-const INSTANCE_FLOATS: usize = 8;
-const INSTANCE_BYTES: u64 = INSTANCE_FLOATS as u64 * 4;
+/// Center, atlas origin, size, cosine and sine of the rotation, and size of the image of a sprite, as
+/// five `vec2f`. After them goes the color, in 4 bytes.
+const INSTANCE_FLOATS: usize = 10;
+const INSTANCE_BYTES: u64 = (INSTANCE_FLOATS as u64 + 1) * 4;
 /// A 4x4 matrix and the screen size.
 const VIEW_BYTES: u64 = 80;
 
@@ -70,7 +71,8 @@ impl SpriteRenderer {
                         array_stride: INSTANCE_BYTES,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2
+                            0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
+                            4 => Float32x2, 5 => Unorm8x4
                         ],
                     })],
                 },
@@ -161,17 +163,23 @@ impl SpriteRenderer {
                 .get(index)
                 .ok_or(RenderError::UnknownTexture { index, loaded: self.regions.len() })?;
             let turn = Vec2::from_angle(sprite.rotation);
+            let image = Vec2::new(region.size.width as f32, region.size.height as f32);
+            let size = sprite.size.unwrap_or(image);
             let instance: [f32; INSTANCE_FLOATS] = [
                 sprite.position.x,
                 sprite.position.y,
                 region.x as f32,
                 region.y as f32,
-                region.size.width as f32,
-                region.size.height as f32,
+                size.x,
+                size.y,
                 turn.x,
                 turn.y,
+                image.x,
+                image.y,
             ];
             self.bytes.extend(instance.iter().flat_map(|value| value.to_ne_bytes()));
+            let Color { r, g, b, a } = sprite.color;
+            self.bytes.extend([r, g, b, a]);
         }
         let needed = self.bytes.len() as u64;
         if needed > self.instances.size() {
@@ -242,7 +250,7 @@ fn picked(regions: &[Region], sprite: &Sprite) -> Option<Picked> {
 /// Without the rotation.
 fn image_size(regions: &[Region], sprite: &Sprite) -> Option<Vec2> {
     let Size { width, height } = regions.get(sprite.texture.0)?.size;
-    Some(Vec2::new(width as f32, height as f32))
+    Some(sprite.size.unwrap_or(Vec2::new(width as f32, height as f32)))
 }
 
 fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
@@ -257,7 +265,7 @@ fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Camera, Color, TextureId};
+    use crate::{Camera, TextureId};
 
     #[test]
     fn picks_the_top_sprite_that_has_a_tag() {

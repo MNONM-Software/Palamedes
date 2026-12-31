@@ -72,10 +72,10 @@ fn a_recording_survives_json_without_losing_a_bit() {
     let restored =
         Recording::<Ball>::from_json(&recording.to_json().expect("to json")).expect("from json");
     assert_eq!(restored.replay(), Ok(()));
-    assert_eq!(&restored, recording_of(&session));
+    assert_eq!(restored, recording_of(&session));
 }
 
-fn recording_of(session: &Session<Ball>) -> &Recording<Ball> {
+fn recording_of(session: &Session<Ball>) -> Recording<Ball> {
     session.recording().expect("recorded")
 }
 

@@ -12,9 +12,16 @@ pub struct Color {
 }
 
 impl Color {
+    pub const WHITE: Self = Self::rgb(255, 255, 255);
+
     /// An opaque color.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
+    }
+
+    /// The same color, more or less transparent: 0 is not seen.
+    pub const fn with_alpha(self, a: u8) -> Self {
+        Self { a, ..self }
     }
 }
 
@@ -25,7 +32,7 @@ pub struct Size {
     pub height: u32,
 }
 
-/// One image placed in the world, at the size it was drawn.
+/// One image placed in the world, at the size it was drawn unless it says another one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sprite {
     pub texture: TextureId,
@@ -33,19 +40,34 @@ pub struct Sprite {
     pub position: Vec2,
     /// In radians, to the left, around the center. With 0 it looks as it was drawn.
     pub rotation: f32,
+    /// How large it is, in world units. Without it, the size of the image.
+    pub size: Option<Vec2>,
+    /// The colors of the image are multiplied by this one. White leaves them as they are, and with
+    /// less `a` it is seen through.
+    pub color: Color,
     /// What it represents. Sprites without a tag cannot be selected in development mode.
     pub tag: Option<Tag>,
 }
 
 impl Sprite {
     pub const fn new(texture: TextureId, position: Vec2) -> Self {
-        Self { texture, position, rotation: 0.0, tag: None }
+        Self { texture, position, rotation: 0.0, size: None, color: Color::WHITE, tag: None }
     }
 
     /// Turns it around its center, in radians and to the left. An image drawn facing right ends up
     /// facing `Vec2::from_angle(angle)`.
     pub const fn rotated(self, angle: f32) -> Self {
         Self { rotation: angle, ..self }
+    }
+
+    /// Stretches it, without mixing its pixels. An image of one pixel makes a rectangle of any size.
+    pub const fn sized(self, size: Vec2) -> Self {
+        Self { size: Some(size), ..self }
+    }
+
+    /// Paints it. A white image ends up with this color.
+    pub const fn colored(self, color: Color) -> Self {
+        Self { color, ..self }
     }
 
     /// Says which object of the game this sprite belongs to.
