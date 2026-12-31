@@ -58,6 +58,7 @@ fn main() -> Result<(), PlatformError> {
             },
             groups: groups.clone(),
             moving: vec![],
+            lamps: vec![],
             view_distance: 1500.0,
             look: Look {
                 corners: Some(Corners { strength: 1.0, reach: 3.0 }),

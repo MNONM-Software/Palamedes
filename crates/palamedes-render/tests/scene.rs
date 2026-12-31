@@ -116,6 +116,7 @@ fn above(groups: Vec<Group>) -> Frame {
         },
         groups,
         moving: vec![],
+        lamps: vec![],
         view_distance: 1000.0,
         look: Look::default(),
     };

@@ -35,6 +35,8 @@ pub(crate) struct Vertex {
     /// From 0 to 255.
     pub gloss: u8,
     pub metal: u8,
+    /// The light that it gives, in sRGB.
+    pub emission: [u8; 3],
 }
 
 impl Model {
@@ -140,6 +142,7 @@ impl Model {
             tinted: material.name().is_some_and(|name| name.starts_with(TINTED)),
             gloss: channel(1.0 - look.roughness_factor()),
             metal: channel(look.metallic_factor()),
+            emission: material.emissive_factor().map(|value| channel(to_srgb(value))),
         };
 
         let reader = primitive.reader(|_| Some(binary));

@@ -178,7 +178,8 @@ normales, UV e imágenes PNG cuadradas de 512 píxeles. Conviene un solo archivo
 
 ```rust
 use palamedes_render::{
-    Camera3d, Color, Group, Hit, Instance, Model, ModelId, RenderError, Scene, Size, Sun, Textures, Vec2, Vec3,
+    Camera3d, Color, Corners, Group, Hit, Instance, Look, Model, ModelId, RenderError, Scene, Size, Sun, Textures,
+    Vec2, Vec3,
 };
 
 fn load_house(textures: &mut Textures, glb: &[u8]) -> Result<ModelId, RenderError> {
@@ -202,11 +203,14 @@ fn scene(blocks: &[Group], cars: Vec<Instance>) -> Scene {
             direction: Vec3::new(-0.6, 0.7, 0.4), // hacia el sol
             color: Color::rgb(255, 232, 200),
             intensity: 1.3,
-            ambient: Color::rgb(166, 178, 196),
+            ambient: Color::rgb(166, 178, 196), // lo que llega del cielo
+            ground: Color::rgb(120, 112, 96), // lo que devuelve el piso
         },
         groups: blocks.to_vec(), // gratis: son los mismos grupos
         moving: cars,
+        lamps: vec![], // luces chicas cerca del piso, como las de una calle
         view_distance: 1500.0,
+        look: Look { corners: Some(Corners { strength: 1.0, reach: 3.0 }), ..Look::default() },
     }
 }
 

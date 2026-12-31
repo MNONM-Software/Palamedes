@@ -3,7 +3,9 @@
 //! In three passes: how far the sun reaches (the shadows), the scene in linear light with four
 //! samples per pixel, and its conversion to the sRGB of the screen. With `Look::corners` there are
 //! three more before the scene, with half of the pixels: where each surface is and where it looks,
-//! how open to the sky it is, and the same without noise.
+//! how open to the sky it is, and the same without noise. The lamps are drawn before, from above, to
+//! a small square around what the camera looks at. With `Look::glow`, what shines is taken after the
+//! scene to a small image, and spread.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -16,7 +18,7 @@ use wgpu::util::DeviceExt;
 use crate::gpu::{Gpu, clear_value, extent, texture_entry};
 use crate::model::{to_linear, to_srgb};
 use crate::scene::GroupData;
-use crate::{Frame, Image, Instance, Model, RenderError, Scene, Size};
+use crate::{Frame, Image, Instance, Lamp, Look, Model, RenderError, Scene, Size};
 
 /// Every image of a model ends with this size, because they share one texture with many layers.
 const LAYER_SIDE: u32 = 512;
@@ -31,10 +33,14 @@ const SAMPLES: u32 = 4;
 const SHADOW_SIDE: u32 = 2048;
 /// How far from the target there are shadows, for each meter between it and the eye.
 const SHADOW_REACH: f32 = 1.2;
-const VERTEX_BYTES: u64 = 32;
+const VERTEX_BYTES: u64 = 36;
+const LAMP_BYTES: u64 = 20;
+const LAMP_SIDE: u32 = 1024;
+/// The same number is in the shader.
+const GLOW_HEIGHT: u32 = 270;
 const INSTANCE_BYTES: u64 = 24;
-/// Two matrices and eleven vectors.
-const VIEW_BYTES: u64 = 2 * 64 + 11 * 16;
+/// Two matrices and fifteen vectors.
+const VIEW_BYTES: u64 = 2 * 64 + 15 * 16;
 
 /// Where the triangles of a model are in the buffer of indices.
 struct Mesh {
@@ -68,6 +74,8 @@ struct Targets {
     joined: wgpu::TextureView,
     finish: wgpu::BindGroup,
     corners: Option<CornerTargets>,
+    /// What shines, and the same spread to the sides. Both change of place while it is spread.
+    glow: Option<[(wgpu::TextureView, wgpu::BindGroup); 2]>,
 }
 
 /// With half of the pixels of the window. Each one is a texture and the way to read it.
@@ -92,6 +100,11 @@ pub(crate) struct MeshRenderer {
     near_pipeline: wgpu::RenderPipeline,
     corners_pipeline: wgpu::RenderPipeline,
     soften_pipeline: wgpu::RenderPipeline,
+    /// Takes what shines, and spreads it to the sides and then up and down.
+    glow_pipelines: [wgpu::RenderPipeline; 3],
+    lamp_pipeline: wgpu::RenderPipeline,
+    lamps: wgpu::Buffer,
+    lamp_target: wgpu::TextureView,
     shadow: wgpu::TextureView,
     shadow_pipeline: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
@@ -183,6 +196,13 @@ impl MeshRenderer {
             read(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             read(2, texture(wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2)),
             read(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            read(
+                4,
+                texture(
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D2,
+                ),
+            ),
         ]);
         let before_layout = layout(&[texture_entry(0)]);
         let white = Image { size: Size { width: 1, height: 1 }, pixels: vec![255; 4] };
@@ -213,6 +233,19 @@ impl MeshRenderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
+        let lamp_target = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("palamedes lamps"),
+                size: extent(Size { width: LAMP_SIDE, height: LAMP_SIDE }),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: NEAR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
         let surface_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("palamedes scene"),
@@ -222,6 +255,7 @@ impl MeshRenderer {
                 entry(1, wgpu::BindingResource::Sampler(&sampler)),
                 entry(2, wgpu::BindingResource::TextureView(&shadow)),
                 entry(3, wgpu::BindingResource::Sampler(&shadow_sampler)),
+                entry(4, wgpu::BindingResource::TextureView(&lamp_target)),
             ],
         });
 
@@ -268,7 +302,8 @@ impl MeshRenderer {
                 array_stride: VERTEX_BYTES,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4
+                    0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4,
+                    8 => Unorm8x4
                 ],
             }),
             Some(wgpu::VertexBufferLayout {
@@ -306,9 +341,12 @@ impl MeshRenderer {
             1,
         );
         let over_screen = |fragment, format| {
-            let layouts = [Some(&view_layout), None, Some(&before_layout)];
+            let layouts = [Some(&view_layout), None, Some(&before_layout), Some(&before_layout)];
             pipeline("finish_vertex", Some((fragment, format)), &layouts, &[], None, 1)
         };
+        let glow_pipelines = ["shine_fragment", "aside_fragment", "upward_fragment"]
+            .map(|fragment| over_screen(fragment, SCENE_FORMAT));
+        let lamp_pipeline = lamp_pipeline(device, &shader, &view_layout);
         let corners_pipeline = over_screen("corners_fragment", NEAR_FORMAT);
         let soften_pipeline = over_screen("soften_fragment", NEAR_FORMAT);
         let finish_pipeline = over_screen("finish_fragment", format);
@@ -325,6 +363,10 @@ impl MeshRenderer {
             near_pipeline,
             corners_pipeline,
             soften_pipeline,
+            glow_pipelines,
+            lamp_pipeline,
+            lamps: instance_buffer(device, 64 * LAMP_BYTES),
+            lamp_target,
             shadow,
             shadow_pipeline,
             pipeline: scene_pipeline,
@@ -361,11 +403,12 @@ impl MeshRenderer {
         let targets = match self.targets.take() {
             Some(targets)
                 if targets.size == size
-                    && targets.corners.is_some() == scene.look.corners.is_some() =>
+                    && targets.corners.is_some() == scene.look.corners.is_some()
+                    && targets.glow.is_some() == (scene.look.glow > 0.0) =>
             {
                 targets
             }
-            _ => self.create_targets(&gpu.device, size, scene.look.corners.is_some()),
+            _ => self.create_targets(&gpu.device, size, &scene.look),
         };
 
         {
@@ -381,10 +424,24 @@ impl MeshRenderer {
             pass.set_bind_group(0, &self.view_group, &[]);
             self.draw_copies(&mut pass, scene, &moving, shadow);
         }
+        if !scene.lamps.is_empty() {
+            let bytes = lamp_bytes(&scene.lamps);
+            if bytes.len() as u64 > self.lamps.size() {
+                let size = (bytes.len() as u64).next_power_of_two();
+                self.lamps = instance_buffer(&gpu.device, size);
+            }
+            gpu.queue.write_buffer(&self.lamps, 0, &bytes);
+            let mut pass = begin_near_pass(encoder, &self.lamp_target, None, wgpu::Color::BLACK);
+            pass.set_pipeline(&self.lamp_pipeline);
+            pass.set_bind_group(0, &self.view_group, &[]);
+            pass.set_vertex_buffer(0, self.lamps.slice(..));
+            pass.draw(0..4, 0..scene.lamps.len() as u32);
+        }
         if let Some(corners) = &targets.corners {
             {
                 let depth = depth_attachment(&corners.depth, wgpu::StoreOp::Discard);
-                let mut pass = begin_near_pass(encoder, &corners.near.0, Some(depth));
+                let mut pass =
+                    begin_near_pass(encoder, &corners.near.0, Some(depth), wgpu::Color::WHITE);
                 pass.set_pipeline(&self.near_pipeline);
                 pass.set_bind_group(0, &self.view_group, &[]);
                 self.draw_copies(&mut pass, scene, &moving, view_projection);
@@ -393,10 +450,11 @@ impl MeshRenderer {
                 (&self.corners_pipeline, &corners.near, &corners.noisy),
                 (&self.soften_pipeline, &corners.noisy, &corners.soft),
             ] {
-                let mut pass = begin_near_pass(encoder, &to.0, None);
+                let mut pass = begin_near_pass(encoder, &to.0, None, wgpu::Color::WHITE);
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.view_group, &[]);
                 pass.set_bind_group(2, &from.1, &[]);
+                pass.set_bind_group(3, &self.nothing_before, &[]);
                 pass.draw(0..3, 0..1);
             }
         }
@@ -425,10 +483,23 @@ impl MeshRenderer {
             pass.set_bind_group(2, before.unwrap_or(&self.nothing_before), &[]);
             self.draw_copies(&mut pass, scene, &moving, view_projection);
         }
+        if let Some([first, second]) = &targets.glow {
+            let steps = [(&targets.finish, first), (&first.1, second), (&second.1, first)];
+            for (pipeline, (from, to)) in self.glow_pipelines.iter().zip(steps) {
+                let mut pass = begin_near_pass(encoder, &to.0, None, wgpu::Color::BLACK);
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.view_group, &[]);
+                pass.set_bind_group(2, from, &[]);
+                pass.set_bind_group(3, &self.nothing_before, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
         let mut pass = Gpu::begin_pass(encoder, target, frame.clear_color);
         pass.set_pipeline(&self.finish_pipeline);
         pass.set_bind_group(0, &self.view_group, &[]);
         pass.set_bind_group(2, &targets.finish, &[]);
+        let glow = targets.glow.as_ref().map(|[first, _]| &first.1);
+        pass.set_bind_group(3, glow.unwrap_or(&self.nothing_before), &[]);
         pass.draw(0..3, 0..1);
         self.targets = Some(targets);
         Ok(pass)
@@ -524,7 +595,7 @@ impl MeshRenderer {
         }
     }
 
-    fn create_targets(&self, device: &wgpu::Device, size: Size, corners: bool) -> Targets {
+    fn create_targets(&self, device: &wgpu::Device, size: Size, look: &Look) -> Targets {
         let texture = |size, format, sample_count, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -553,7 +624,12 @@ impl MeshRenderer {
             depth: texture(size, DEPTH_FORMAT, SAMPLES, none),
             joined,
             finish,
-            corners: corners.then(|| CornerTargets {
+            glow: (look.glow > 0.0).then(|| {
+                let width = size.width * GLOW_HEIGHT / size.height.max(1);
+                let small = Size { width: width.max(1), height: GLOW_HEIGHT };
+                [read(small, SCENE_FORMAT), read(small, SCENE_FORMAT)]
+            }),
+            corners: look.corners.is_some().then(|| CornerTargets {
                 depth: texture(half, DEPTH_FORMAT, 1, none),
                 near: read(half, NEAR_FORMAT),
                 noisy: read(half, NEAR_FORMAT),
@@ -603,6 +679,7 @@ impl Packed {
             self.vertices.extend(vertex.color.into_iter().chain([u8::from(vertex.tinted) * 255]));
             let layer = vertex.image.map_or(0, |image| layers[image]);
             self.vertices.extend([layer, vertex.gloss, vertex.metal, 0]);
+            self.vertices.extend(vertex.emission.into_iter().chain([0]));
         }
         let start = (self.indices.len() / 4) as u32;
         // WebGL2 cannot add the first vertex by itself.
@@ -715,11 +792,22 @@ fn halved(image: &Image) -> Image {
 
 fn instance_bytes<'a>(instances: impl IntoIterator<Item = &'a Instance>) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for Instance { position, turn, scale, tint, .. } in instances {
+    for Instance { position, turn, scale, tint, lit, .. } in instances {
         for value in [position.x, position.y, position.z, *turn, *scale] {
             bytes.extend(value.to_ne_bytes());
         }
-        bytes.extend([tint.r, tint.g, tint.b, 255]);
+        bytes.extend([tint.r, tint.g, tint.b, (lit.clamp(0.0, 1.0) * 255.0).round() as u8]);
+    }
+    bytes
+}
+
+fn lamp_bytes(lamps: &[Lamp]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(lamps.len() * LAMP_BYTES as usize);
+    for Lamp { position, reach, color } in lamps {
+        for value in [position.x, position.y, position.z, *reach] {
+            bytes.extend(value.to_ne_bytes());
+        }
+        bytes.extend([color.r, color.g, color.b, 255]);
     }
     bytes
 }
@@ -775,10 +863,11 @@ fn view_bytes(
     let half = (camera.field_of_view / 2.0).tan();
     let aspect = size.width.max(1) as f32 / size.height.max(1) as f32;
     let corners = look.corners.map_or(Vec4::ZERO, |corners| {
-        // The corners are calculated with half of the pixels.
         let pixels = size.height as f32 / 4.0 / half;
         Vec4::new(corners.strength.max(0.0), corners.reach.max(0.01), pixels, 0.0)
     });
+    let haze = look.haze;
+    let wind = look.clouds.map_or(glam::Vec2::ZERO, |clouds| clouds.offset);
     let vectors = [
         camera.eye.extend(*view_distance),
         // With the size of a pixel of the shadow, in meters.
@@ -792,6 +881,17 @@ fn view_bytes(
         (up * half).extend(0.0),
         Vec4::new(look.exposure, look.contrast, look.saturation, look.vignette),
         corners,
+        haze.map_or(Vec4::ZERO, |haze| light(haze.color).extend(1.0 / haze.distance.max(0.01))),
+        Vec4::new(
+            haze.map_or(1.0, |haze| haze.height.max(0.01)),
+            look.glow,
+            if scene.lamps.is_empty() { 0.0 } else { reach },
+            0.0,
+        ),
+        look.clouds.map_or(Vec4::ZERO, |clouds| {
+            Vec4::new(clouds.cover, clouds.shade, 1.0 / clouds.size.max(0.01), 0.0)
+        }),
+        Vec4::new(wind.x, wind.y, camera.target.x, camera.target.z),
     ];
     let matrices = [view.to_cols_array(), shadow.to_cols_array()];
     let values = matrices.as_flattened().iter().copied();
@@ -824,22 +924,69 @@ fn read_group(
     })
 }
 
-/// Where nothing is drawn, it is white: as far as possible.
+/// Each lamp adds its light to the ones that are there.
+fn lamp_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    view_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let add = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("palamedes lamps"),
+        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("palamedes lamps"),
+            bind_group_layouts: &[Some(view_layout)],
+            ..Default::default()
+        })),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("lamp_vertex"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: LAMP_BYTES,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Unorm8x4],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("lamp_fragment"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: NEAR_FORMAT,
+                blend: Some(wgpu::BlendState { color: add, alpha: add }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// To an image that another pass reads. For the corners, white is as far as possible.
 fn begin_near_pass<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     depth: Option<wgpu::RenderPassDepthStencilAttachment<'_>>,
+    clear: wgpu::Color,
 ) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("palamedes corners"),
+        label: Some("palamedes scene helper"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                store: wgpu::StoreOp::Store,
-            },
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
         })],
         depth_stencil_attachment: depth,
         ..Default::default()
@@ -904,6 +1051,7 @@ mod tests {
             },
             groups: vec![],
             moving: vec![],
+            lamps: vec![],
             view_distance: 500.0,
             look: Default::default(),
         }

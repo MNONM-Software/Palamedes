@@ -19,6 +19,8 @@ pub struct Scene {
     pub groups: Vec<Group>,
     /// What moves. It is sent in every frame.
     pub moving: Vec<Instance>,
+    /// Small lights near the floor. There can be thousands: they do not give shadow.
+    pub lamps: Vec<Lamp>,
     /// In meters. What is far fades into `Frame::clear_color`, and from here on it is not drawn.
     pub view_distance: f32,
     pub look: Look,
@@ -29,6 +31,11 @@ pub struct Scene {
 pub struct Look {
     /// Darkens where the light of the sky hardly enters. `None` costs nothing.
     pub corners: Option<Corners>,
+    /// The shade of clouds that nobody sees.
+    pub clouds: Option<Clouds>,
+    pub haze: Option<Haze>,
+    /// How much of what shines by itself spills around it. With 0 it costs nothing.
+    pub glow: f32,
     /// Multiplies all the light.
     pub exposure: f32,
     /// Above 1, what is dark gets darker, and what is bright, brighter.
@@ -48,9 +55,51 @@ pub struct Corners {
     pub reach: f32,
 }
 
+/// They cover part of the sun.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clouds {
+    /// The part of the sky that they take, from 0 to 1.
+    pub cover: f32,
+    /// How much sun they stop, from 0 to 1.
+    pub shade: f32,
+    /// Of a cloud, in meters.
+    pub size: f32,
+    /// Where the wind took them, in meters. The game moves it.
+    pub offset: Vec2,
+}
+
+/// The air that is seen between the eye and things.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Haze {
+    pub color: Color,
+    /// In the thickest part, how many meters hide two thirds of what is behind.
+    pub distance: f32,
+    /// How high it goes, in meters: with a few, it is a mist that stays on the floor.
+    pub height: f32,
+}
+
+/// A small light, as the one of a street.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    /// On the floor, below it.
+    pub position: Vec3,
+    /// How far it reaches, in meters.
+    pub reach: f32,
+    pub color: Color,
+}
+
 impl Default for Look {
     fn default() -> Self {
-        Self { corners: None, exposure: 1.0, contrast: 1.0, saturation: 1.0, vignette: 0.0 }
+        Self {
+            corners: None,
+            clouds: None,
+            haze: None,
+            glow: 0.0,
+            exposure: 1.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            vignette: 0.0,
+        }
     }
 }
 
@@ -96,6 +145,8 @@ pub struct Instance {
     pub scale: f32,
     /// Multiplies the materials whose name starts with `tint`.
     pub tint: Color,
+    /// How much its materials with emission shine, from 0 to 1.
+    pub lit: f32,
     /// What it represents. Without it, a ray goes through.
     pub tag: Option<Tag>,
 }
@@ -214,7 +265,7 @@ impl Ray {
 impl Instance {
     pub const fn new(model: ModelId, position: Vec3) -> Self {
         let tint = Color::rgb(255, 255, 255);
-        Self { model, position, turn: 0.0, scale: 1.0, tint, tag: None }
+        Self { model, position, turn: 0.0, scale: 1.0, tint, lit: 1.0, tag: None }
     }
 
     #[must_use]
@@ -230,6 +281,12 @@ impl Instance {
     #[must_use]
     pub const fn tinted(self, tint: Color) -> Self {
         Self { tint, ..self }
+    }
+
+    /// Turns on or off what shines by itself, as the windows of a house.
+    #[must_use]
+    pub const fn lit(self, lit: f32) -> Self {
+        Self { lit, ..self }
     }
 
     /// Says which object of the game this copy belongs to.
@@ -378,6 +435,7 @@ mod tests {
             groups: vec![Group::new(vec![wall(-20.0, 1), wall(0.0, 2)])],
             // Closer, but it cannot be selected.
             moving: vec![Instance::new(model(0), Vec3::new(0.0, 0.0, 10.0))],
+            lamps: vec![],
             view_distance: 100.0,
             look: Look::default(),
         };

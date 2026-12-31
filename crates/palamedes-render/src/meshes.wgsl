@@ -20,6 +20,14 @@ struct View {
     look: vec4f,
     // Of the corners: strength, reach in meters, and pixels of a meter at one meter.
     corners: vec4f,
+    // Of the haze: its color, and the part of it that a meter has.
+    haze: vec4f,
+    // Its height, how much what shines spills, and how far there are lamps.
+    air: vec4f,
+    // Of the clouds: cover, shade, and how many are in a meter.
+    clouds: vec4f,
+    // Where the wind took them, and the middle of the lamps.
+    places: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -27,8 +35,11 @@ struct View {
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var shadows: texture_depth_2d;
 @group(1) @binding(3) var shadow_sampler: sampler_comparison;
+// The light of the lamps, seen from above.
+@group(1) @binding(4) var lamps: texture_2d<f32>;
 // What the previous pass left.
 @group(2) @binding(0) var before: texture_2d<f32>;
+@group(3) @binding(0) var spilled: texture_2d<f32>;
 
 struct Corner {
     @location(0) position: vec3f,
@@ -41,7 +52,9 @@ struct Corner {
     // Of the copy: where it is and how much it is turned.
     @location(5) copy_place: vec4f,
     @location(6) copy_scale: f32,
+    // With how much it shines.
     @location(7) copy_tint: vec4f,
+    @location(8) emission: vec4f,
 }
 
 struct Surface {
@@ -53,6 +66,7 @@ struct Surface {
     // Gloss and metal.
     @location(4) shine: vec2f,
     @location(5) @interpolate(flat, either) layer: u32,
+    @location(6) emission: vec3f,
 }
 
 // Around the vertical.
@@ -94,23 +108,27 @@ fn vertex(in: Corner) -> Surface {
     out.color = to_linear(in.color.rgb) * tint;
     out.shine = vec2f(in.surface.yz) / 255.0;
     out.layer = in.surface.x;
+    out.emission = to_linear(in.emission.rgb) * in.copy_tint.a;
     return out;
 }
 
-// The part of the sun that arrives, from 0 to 1. Mixes four places, for a soft edge.
+// The part of the sun that arrives, from 0 to 1. Mixes nine places, for a soft edge: with a sun
+// that moves, the pixels of a hard one would be seen jumping.
 fn sunlit(world: vec3f, normal: vec3f) -> f32 {
     // A bit out of the surface, so that it does not give shadow to itself.
     let place = view.shadow * vec4f(world + normal * view.sun.w * 1.5, 1.0);
     let point = vec2f(place.x + 1.0, 1.0 - place.y) / 2.0;
     let pixel = 1.0 / vec2f(textureDimensions(shadows));
     var sum = 0.0;
-    for (var index = 0u; index < 4u; index++) {
-        let step = (vec2f(f32(index & 1u), f32(index >> 1u)) - 0.5) * 1.5;
-        sum += textureSampleCompareLevel(shadows, shadow_sampler, point + step * pixel, place.z);
+    for (var index = 0; index < 9; index++) {
+        let step = vec2f(f32(index % 3), f32(index / 3)) - 1.0;
+        let weight = (2.0 - abs(step.x)) * (2.0 - abs(step.y));
+        let at = point + step * 1.4 * pixel;
+        sum += weight * textureSampleCompareLevel(shadows, shadow_sampler, at, place.z);
     }
     // There are no shadows far from the target. They end little by little.
     let out = max(abs(place.x), abs(place.y));
-    return mix(sum / 4.0, 1.0, smoothstep(0.85, 0.98, out));
+    return mix(sum / 16.0, 1.0, smoothstep(0.85, 0.98, out));
 }
 
 // What comes from around: the sky above, and the light that the floor returns below.
@@ -122,6 +140,59 @@ fn around(direction: vec3f) -> vec3f {
 fn mirrored(direction: vec3f) -> vec3f {
     let above = mix(view.background.rgb, view.ambient.rgb, clamp(direction.y, 0.0, 1.0));
     return mix(view.ground.rgb, above, smoothstep(-0.1, 0.1, direction.y));
+}
+
+fn random(cell: vec2f) -> f32 {
+    let mixed = fract(cell.xyx * vec3f(0.1031, 0.103, 0.0973));
+    let more = mixed + dot(mixed, mixed.yzx + 33.33);
+    return fract((more.x + more.y) * more.z);
+}
+
+fn noise(place: vec2f) -> f32 {
+    let cell = floor(place);
+    let part = place - cell;
+    let soft = part * part * (3.0 - 2.0 * part);
+    let low = mix(random(cell), random(cell + vec2f(1.0, 0.0)), soft.x);
+    let high = mix(random(cell + vec2f(0.0, 1.0)), random(cell + 1.0), soft.x);
+    return mix(low, high, soft.y);
+}
+
+// The part of the sun that the clouds let through.
+fn below_clouds(world: vec3f) -> f32 {
+    if view.clouds.y <= 0.0 {
+        return 1.0;
+    }
+    // They are high, so a low sun takes their shade away.
+    let place = world.xz - view.sun.xz / max(view.sun.y, 0.2) * world.y;
+    let at = (place - view.places.xy) * view.clouds.z;
+    let thick = noise(at) * 0.6 + noise(at * 2.3 + 17.0) * 0.27 + noise(at * 5.1 + 41.0) * 0.13;
+    let edge = 0.78 - view.clouds.x * 0.56;
+    return 1.0 - view.clouds.y * smoothstep(edge - 0.1, edge + 0.12, thick);
+}
+
+// The light of the lamps around. They are low: a roof does not get it.
+fn lamplight(world: vec3f, normal: vec3f) -> vec3f {
+    let reach = view.air.z;
+    let side = (world.xz - view.places.zw) / max(reach, 0.01);
+    if reach <= 0.0 || max(abs(side.x), abs(side.y)) >= 0.99 {
+        return vec3f(0.0);
+    }
+    let light = textureSampleLevel(lamps, image_sampler, side * 0.5 + 0.5, 0.0).rgb;
+    let low = 1.0 - smoothstep(2.0, 7.5, world.y);
+    return light * light * low * (0.45 + 0.55 * max(normal.y, 0.0)) * 2.0;
+}
+
+// How much of the haze is between the eye and a place, if it gets thinner with the height.
+fn hidden(world: vec3f, away: f32) -> f32 {
+    let high = view.air.x;
+    let drop = (view.eye.y - world.y) / high;
+    let own = exp(-max(world.y, 0.0) / high);
+    // Looking to the side, all the way is as thick.
+    let way = select((1.0 - exp(-drop)) / drop, 1.0, abs(drop) < 0.001);
+    // It gathers in banks, that the wind also takes.
+    let place = (world.xz - view.places.xy * 0.4) / high;
+    let bank = noise(place * 0.11) * 0.65 + noise(place * 0.31 + 7.0) * 0.35;
+    return 1.0 - exp(-view.haze.a * away * own * way * (0.3 + 3.2 * bank * bank));
 }
 
 // The corners are calculated with half of the pixels. What they leave is an image of 8 bits, that
@@ -275,9 +346,11 @@ fn fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec
 
     let open = open_at(in.position.xy, -dot(to_eye, view.forward.xyz));
     // A corner loses the sky, and also a bit of the sun that comes from the walls around.
-    let sun = view.sun_light.rgb * sunlit(in.world, normal) * mix(1.0, open, 0.35);
+    let sun = view.sun_light.rgb * sunlit(in.world, normal) * below_clouds(in.world)
+        * mix(1.0, open, 0.35);
     let facing = max(dot(normal, view.sun.xyz), 0.0);
-    var light = own * (1.0 - metal * gloss) * (sun * facing + around(normal) * open);
+    var light = own * (1.0 - metal * gloss) * (sun * facing + around(normal) * open
+        + lamplight(in.world, normal) * open);
 
     // What shines returns what is around, more when it is seen from the side.
     let side = pow(1.0 - max(dot(normal, looking), 0.0), 5.0);
@@ -287,8 +360,18 @@ fn fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec
     let spark = pow(max(dot(normal, middle), 0.0), mix(8.0, 400.0, gloss)) * facing;
     light += returned * (mirrored(reflect(-looking, normal)) * open + sun * spark * 8.0);
 
+    var color = finished(light);
+    let shines = max(in.emission.r, max(in.emission.g, in.emission.b));
+    color = mix(color, in.emission, shines);
+    if view.haze.a > 0.0 {
+        // Towards the sun, the air shines.
+        let glare = pow(max(-dot(looking, view.sun.xyz), 0.0), 6.0) * 0.5;
+        let air = view.haze.rgb + view.sun_light.rgb * glare;
+        color = mix(color, min(air, vec3f(1.0)), hidden(in.world, away) * (1.0 - shines * 0.7));
+    }
     let far = smoothstep(0.5, 1.0, away / view.eye.w);
-    return vec4f(mix(finished(light), view.background.rgb, far), 1.0);
+    // The last number says what shines by itself, for the glow.
+    return vec4f(mix(color, view.background.rgb, far), shines * (1.0 - far));
 }
 
 // One triangle that covers the whole screen.
@@ -297,11 +380,95 @@ fn finish_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f 
     return vec4f(f32(index & 1u) * 4.0 - 1.0, f32(index >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
 
+// What shines, in a small image of a fixed height.
+@fragment
+fn shine_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(before));
+    let step = size.y / GLOW_HEIGHT;
+    var sum = vec3f(0.0);
+    for (var index = 0; index < 16; index++) {
+        let inside = (vec2f(f32(index & 3), f32(index >> 2u)) + 0.5) / 4.0;
+        let pixel = vec2i(min((floor(position.xy) + inside) * step, size - 1.0));
+        let found = textureLoad(before, pixel, 0);
+        sum += found.rgb * found.a;
+    }
+    return vec4f(sum / 16.0, 1.0);
+}
+
+const GLOW_HEIGHT: f32 = 270.0;
+
+fn spread(position: vec4f, way: vec2i) -> vec4f {
+    let last = vec2i(textureDimensions(before)) - 1;
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var index = -9; index <= 9; index++) {
+        let part = f32(index) / 4.0;
+        let own = exp(-part * part) + 0.12 * exp(-part * part * 0.2);
+        let pixel = clamp(vec2i(position.xy) + way * index, vec2i(0), last);
+        sum += textureLoad(before, pixel, 0).rgb * own;
+        weight += own;
+    }
+    return vec4f(sum / weight, 1.0);
+}
+
+@fragment
+fn aside_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    return spread(position, vec2i(1, 0));
+}
+
+@fragment
+fn upward_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    return spread(position, vec2i(0, 1));
+}
+
+// A lamp, seen from above.
+struct Pool {
+    @builtin(position) position: vec4f,
+    @location(0) side: vec2f,
+    @location(1) color: vec3f,
+}
+
+@vertex
+fn lamp_vertex(
+    @builtin(vertex_index) index: u32,
+    @location(0) place: vec4f,
+    @location(1) color: vec4f,
+) -> Pool {
+    var out: Pool;
+    let corner = vec2f(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
+    let at = (place.xz + corner * place.w - view.places.zw) / view.air.z;
+    out.position = vec4f(at.x, -at.y, 0.0, 1.0);
+    out.side = corner;
+    out.color = color.rgb;
+    return out;
+}
+
+@fragment
+fn lamp_fragment(in: Pool) -> @location(0) vec4f {
+    let near = max(1.0 - length(in.side), 0.0);
+    return vec4f(in.color * near, 1.0);
+}
+
 // The screen expects the sRGB numbers.
 @fragment
 fn finish_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let color = textureLoad(before, vec2i(position.xy), 0).rgb;
-    let side = position.xy / vec2f(textureDimensions(before)) * 2.0 - 1.0;
+    var color = textureLoad(before, vec2i(position.xy), 0).rgb;
+    let part = position.xy / vec2f(textureDimensions(before));
+    if view.air.y > 0.0 {
+        // Between the four nearest pixels.
+        let last = vec2i(textureDimensions(spilled)) - 1;
+        let point = part * vec2f(last + 1) - 0.5;
+        let first = vec2i(floor(point));
+        let mixed = point - floor(point);
+        var glow = array<vec3f, 4>();
+        for (var index = 0; index < 4; index++) {
+            let pixel = clamp(first + vec2i(index & 1, index >> 1u), vec2i(0), last);
+            glow[index] = textureLoad(spilled, pixel, 0).rgb;
+        }
+        let low = mix(glow[0], glow[1], mixed.x);
+        color += mix(low, mix(glow[2], glow[3], mixed.x), mixed.y) * view.air.y;
+    }
+    let side = part * 2.0 - 1.0;
     let dark = view.look.w * smoothstep(0.3, 2.0, dot(side, side));
     return vec4f(to_srgb(color * (1.0 - dark)), 1.0);
 }
