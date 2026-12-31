@@ -178,7 +178,8 @@ fn lamplight(world: vec3f, normal: vec3f) -> vec3f {
         return vec3f(0.0);
     }
     let light = textureSampleLevel(lamps, image_sampler, side * 0.5 + 0.5, 0.0).rgb;
-    let low = 1.0 - smoothstep(2.0, 7.5, world.y);
+    let roof = smoothstep(1.5, 3.0, world.y) * smoothstep(0.3, 0.7, normal.y);
+    let low = (1.0 - smoothstep(2.0, 7.5, world.y)) * (1.0 - roof);
     return light * light * low * (0.45 + 0.55 * max(normal.y, 0.0)) * 2.0;
 }
 
@@ -426,6 +427,9 @@ struct Pool {
     @builtin(position) position: vec4f,
     @location(0) side: vec2f,
     @location(1) color: vec3f,
+    // In meters from the lamp, and where the walls are.
+    @location(2) away: vec2f,
+    @location(3) @interpolate(flat, either) walls: vec4f,
 }
 
 @vertex
@@ -433,6 +437,7 @@ fn lamp_vertex(
     @builtin(vertex_index) index: u32,
     @location(0) place: vec4f,
     @location(1) color: vec4f,
+    @location(2) walls: vec4f,
 ) -> Pool {
     var out: Pool;
     let corner = vec2f(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
@@ -440,13 +445,18 @@ fn lamp_vertex(
     out.position = vec4f(at.x, -at.y, 0.0, 1.0);
     out.side = corner;
     out.color = color.rgb;
+    out.away = corner * place.w;
+    out.walls = walls;
     return out;
 }
 
 @fragment
 fn lamp_fragment(in: Pool) -> @location(0) vec4f {
     let near = max(1.0 - length(in.side), 0.0);
-    return vec4f(in.color * near, 1.0);
+    // It gets into the wall a bit, so that its face has light.
+    let left = vec4f(in.walls.xy + in.away, in.walls.zw - in.away);
+    let free = smoothstep(-0.7, 0.1, min(min(left.x, left.y), min(left.z, left.w)));
+    return vec4f(in.color * near * free, 1.0);
 }
 
 // The screen expects the sRGB numbers.

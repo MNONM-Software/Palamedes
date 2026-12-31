@@ -34,7 +34,7 @@ const SHADOW_SIDE: u32 = 2048;
 /// How far from the target there are shadows, for each meter between it and the eye.
 const SHADOW_REACH: f32 = 1.2;
 const VERTEX_BYTES: u64 = 36;
-const LAMP_BYTES: u64 = 20;
+const LAMP_BYTES: u64 = 36;
 const LAMP_SIDE: u32 = 1024;
 /// The same number is in the shader.
 const GLOW_HEIGHT: u32 = 270;
@@ -803,11 +803,13 @@ fn instance_bytes<'a>(instances: impl IntoIterator<Item = &'a Instance>) -> Vec<
 
 fn lamp_bytes(lamps: &[Lamp]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(lamps.len() * LAMP_BYTES as usize);
-    for Lamp { position, reach, color } in lamps {
+    for Lamp { position, reach, color, walls } in lamps {
         for value in [position.x, position.y, position.z, *reach] {
             bytes.extend(value.to_ne_bytes());
         }
         bytes.extend([color.r, color.g, color.b, 255]);
+        // Without walls, farther than any light.
+        bytes.extend(walls.unwrap_or([1e6; 4]).into_iter().flat_map(f32::to_ne_bytes));
     }
     bytes
 }
@@ -949,7 +951,9 @@ fn lamp_pipeline(
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: LAMP_BYTES,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Unorm8x4],
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x4, 1 => Unorm8x4, 2 => Float32x4
+                ],
             })],
         },
         primitive: wgpu::PrimitiveState {

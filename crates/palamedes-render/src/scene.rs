@@ -86,6 +86,8 @@ pub struct Lamp {
     /// How far it reaches, in meters.
     pub reach: f32,
     pub color: Color,
+    /// Where walls stop it: meters from it to -X, -Z, +X and +Z. `None` if nothing does.
+    pub walls: Option<[f32; 4]>,
 }
 
 impl Default for Look {
