@@ -16,7 +16,7 @@ MNONM pidió avanzar sin consultarle y ver un informe al final. **Decidido por C
   mandar las copias en cada frame.
 - **Un sol con sombras,** en un cuadrado alrededor de lo que mira la cámara. El génesis las dejaba para cuando un juego las
   pidiera, y la casa aprobada por MNONM las necesita. **Costo:** dibujar todo dos veces.
-- **Bordes suaves con cuatro muestras por píxel.** **Costo:** más memoria y trabajo de la placa, sin medir en una real.
+- **Bordes suaves con cuatro muestras por píxel.** **Costo:** más memoria y trabajo de la placa. En una RTX 3070 no se nota; falta una placa modesta.
 - **Los modelos se cargan con `Textures`,** para no cambiar cómo arrancan los juegos que ya existen.
 - **Las imágenes de un `.glb` son PNG,** que el motor ya lee. **Descartado:** JPEG, que pesa menos pero suma un crate.
 - **Con escena no hay luces 2D:** es un error, no se ignora.

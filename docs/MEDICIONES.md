@@ -116,5 +116,14 @@ Ejemplo `town` en Chromium, 1280×720, Intel i7-8700. Cada casa lleva un árbol,
 | 10.000 | 0,6 ms |
 | 100.000 | 0,8 ms |
 
-El reloj del navegador es grueso: vale como orden de magnitud. **Faltan los FPS en una placa real:** esta máquina dibuja con
-el procesador, y ahí da 1 FPS con las dos cantidades.
+El reloj del navegador es grueso: vale como orden de magnitud. Ahí se dibujó sin placa de video.
+
+En PC, ventana de 1280×720, NVIDIA RTX 3070 y monitor de 165 Hz, que es el máximo posible:
+
+| Casas | FPS promedio | Procesador por frame |
+|---|---|---|
+| 10.000 | 134, con una caída suelta a 25 | 0,42 ms |
+| 100.000 | 165 | 0,25 ms |
+
+La caída no aparece con diez veces más casas, así que no es por la cantidad. No se buscó la causa. **Falta medir** en una
+placa modesta y, con placa, en el navegador.
