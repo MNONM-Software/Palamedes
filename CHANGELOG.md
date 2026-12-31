@@ -2,6 +2,16 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.17.0 (31/12/2026)
+- `palamedes-render`: un juego puede hacer sus propias piezas mientras corre, como una calle con curvas o el muro de un patio.
+  `Shape::polygon` suma una cara plana, y `Group::with_shape` la dibuja junto con las copias de los modelos, con las mismas luces
+  y sombras.
+- `Material` dice de qué son esas piezas: un color (`Material::plain`) o los materiales de un `.glb` (`Material::from_glb`), que
+  se cargan con `Textures::add_material`.
+- `Lamp::turn` gira las paredes que frenan la luz de un farol, para las calles que no van derecho.
+
+**Cómo migrar:** un `Lamp` necesita `turn: 0.0`. Un juego sin faroles no tiene que cambiar nada.
+
 ## 0.16.0 (31/12/2026)
 - `palamedes-render`: más luz en el 3D. `Scene::look` reúne lo que cambia el aspecto, y todo se puede apagar:
   - `Corners`: los rincones reciben menos luz de alrededor, y las cosas apoyan en el piso.

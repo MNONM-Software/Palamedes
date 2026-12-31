@@ -190,8 +190,11 @@ Se separa en tres casos:
 - **Lo que no se usa no se calcula:** sin `corners`, sin `glow` y sin faroles, esos pasos no se hacen.
 - **Qué se dibuja:** los grupos que están a la vista. Los que están lejos usan la versión simple de cada modelo.
 - **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 24 bytes, una sola vez.
+- **Piezas del juego:** un grupo también puede llevar un `Shape`, con caras planas de cualquier forma sin esquinas hacia adentro.
+  Se mandan una sola vez, en una orden por grupo, y no tienen versión simple. Sus materiales se cargan al empezar, con
+  `Textures::add_material`.
 - **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
-  la contiene. Se calcula en el procesador.
+  la contiene. Se calcula en el procesador. Las piezas del juego no cuentan.
 - **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
 - **Límites:** sin transparencias, sin relieve en las imágenes, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
   huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.

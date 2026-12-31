@@ -5,6 +5,17 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Piezas hechas por el juego (`0.17.0`): pedido por MNONM, los detalles los decidió Claude
+MNONM quiere calles curvas, que no salen de piezas iguales. Aprobó sumar esta parte al motor.
+- **El juego arma caras planas (`Shape`) y las pone en un grupo.** Siguen la regla de los grupos: se mandan una sola vez, y
+  cambiar algo es rehacer el grupo. **Descartado:** doblar un modelo recto sobre una curva, que obliga a tener el modelo cortado en
+  muchos pedazos y no sirve para patios con cualquier forma.
+- **Sólo caras planas sin esquinas hacia adentro.** El juego parte las demás. **Descartado:** que el motor corte cualquier forma,
+  que es más código y ningún juego lo necesita.
+- **Los materiales salen de un `.glb`, igual que los modelos.** Así las calles y las casas comparten imágenes y luz.
+- **Una línea del mouse las atraviesa.** El juego sabe mejor que una caja qué hay en cada lugar del piso.
+- **Las paredes de un farol giran con él (`Lamp::turn`).** **Costo:** 4 bytes por farol.
+
 ### Más luz en el 3D (`0.16.0`): propuesto por Claude y aprobado por MNONM
 A MNONM no le gustaba cómo se veía el city builder, y pidió mejorar luces y shaders. Aprobó cada paso mirando el antes y el después.
 - **La sombra de los rincones se calcula en cada frame, con la mitad de los píxeles,** a partir de la distancia y la dirección de
@@ -38,7 +49,7 @@ MNONM pidió avanzar sin consultarle y dejar las decisiones acá. Todo lo pide e
   al tope queda una foto de cada dos. **Costo:** en partidas largas se sabe con menos precisión cuándo se desvió una repetición.
 - **De las marcas grandes quedan dos grabaciones,** como pidió MNONM. La nota, la captura y el estado quedan siempre.
 - **No se sumaron modelos hechos por código.** Las calles, zonas y vistas salen de piezas de Blender en una grilla.
-  **Se revisa** si un juego necesita terreno con relieve o caminos con curvas.
+  **Se revisó** en la `0.17.0`, por los caminos con curvas.
 
 ### Cómo se dibuja el 3D
 MNONM pidió avanzar sin consultarle y ver un informe al final. Lo decidió Claude, y **MNONM lo aprobó el mismo día, después de

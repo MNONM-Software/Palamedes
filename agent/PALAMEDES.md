@@ -222,8 +222,36 @@ fn under_the_mouse(scene: &Scene, mouse: Vec2, window: Size) -> (Option<Hit>, Op
 
 `Look` también tiene `clouds` (sombras de nubes), `haze` (bruma baja), `glow` (resplandor), `exposure`, `contrast`, `saturation`
 y `vignette`. Un material con emisión brilla, y `Instance::lit` lo prende o apaga: con eso se encienden las ventanas de noche. En
-un `Lamp`, `walls` son los metros hasta la pared de cada lado (-X, -Z, +X, +Z). Para un día que pasa, el juego cambia el `Sun`, el
+un `Lamp`, `walls` son los metros hasta la pared de cada lado (-X, -Z, +X, +Z), y `turn` las gira. Para un día que pasa, el juego cambia el `Sun`, el
 color de fondo y el `Look` en cada frame. Cada parte cuesta trabajo de la placa: medir, y dejar que se pueda apagar.
+
+Lo que no sale de copiar un modelo, como una calle con curvas o un muro, lo arma el juego con caras planas:
+
+```rust
+use palamedes_render::{Color, Group, Instance, Material, MaterialId, RenderError, Shape, Textures, Vec2, Vec3};
+
+fn load_asphalt(textures: &mut Textures, glb: &[u8]) -> Result<MaterialId, RenderError> {
+    let mut materials = Material::from_glb(glb)?; // por nombre. Sin imagen: Material::plain(color)
+    let asphalt = materials.remove("asphalt").ok_or_else(|| RenderError::Model("falta `asphalt`".into()))?;
+    Ok(textures.add_material(asphalt))
+}
+
+// Un tramo entre dos cortes de la calle. Cada corte tiene su lado izquierdo y su lado derecho.
+fn street(asphalt: MaterialId, cuts: &[[Vec3; 2]], cars: Vec<Instance>) -> Group {
+    let mut shape = Shape::new();
+    for pair in cuts.windows(2) {
+        // Vistas desde el frente, las esquinas van contra las agujas del reloj, y sin esquinas hacia adentro.
+        let corners = [pair[0][0], pair[0][1], pair[1][1], pair[1][0]];
+        // El lugar en la imagen: acá se repite cada cuatro metros.
+        let corners = corners.map(|corner| (corner, Vec2::new(corner.x, corner.z) / 4.0));
+        shape.polygon(asphalt, Color::WHITE, &corners);
+    }
+    Group::with_shape(cars, shape)
+}
+```
+
+Un `Shape` sigue las reglas de los grupos: se arma una vez, y de nuevo sólo si cambia. `Scene::pick` no lo ve: para eso está el
+lugar del piso.
 
 `Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. No hay transparencias ni animaciones, y con
 escena no se usa `lighting`.
