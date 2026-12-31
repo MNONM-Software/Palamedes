@@ -414,7 +414,7 @@ fn a_lamp_lights_the_floor_until_its_walls() {
     let mut frame = at_night(vec![floor]);
     let dark = capture(&textures, &frame).expect("capture");
     assert_eq!(at(&dark, 40, 30), [0; 3]);
-    let lamp = Lamp { position: Vec3::ZERO, reach: 30.0, color: WHITE, walls: None };
+    let lamp = Lamp { position: Vec3::ZERO, reach: 30.0, color: WHITE, walls: None, turn: 0.0 };
     scene(&mut frame).lamps = vec![lamp];
     let image = capture(&textures, &frame).expect("capture");
     // To each side, 10 meters are 8 pixels.
@@ -435,6 +435,15 @@ fn a_lamp_lights_the_floor_until_its_walls() {
         let image = capture(&textures, &frame).expect("capture");
         for (side, value) in around(&image).into_iter().enumerate() {
             assert_eq!(value > 80, side != wall, "wall {wall}, side {side}: {value}");
+        }
+        // A quarter to the left: -X goes to +Z, and -Z to -X.
+        let turn = std::f32::consts::FRAC_PI_2;
+        scene(&mut frame).lamps = vec![Lamp { walls: Some(walls), turn, ..lamp }];
+        let image = capture(&textures, &frame).expect("capture");
+        // In `around`: -X, +X, -Z and +Z.
+        let turned = [3, 2, 0, 1][wall];
+        for (side, value) in around(&image).into_iter().enumerate() {
+            assert_eq!(value > 80, side != turned, "wall {wall}, side {side}: {value}");
         }
     }
 }

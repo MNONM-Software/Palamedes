@@ -63,6 +63,7 @@ fn main() -> Result<(), PlatformError> {
                 reach: 14.0,
                 color: Color::rgb(255, 190, 110),
                 walls: None,
+                turn: 0.0,
             }],
             view_distance: 1500.0,
             look: Look {

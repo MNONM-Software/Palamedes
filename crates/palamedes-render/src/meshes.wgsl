@@ -427,7 +427,7 @@ struct Pool {
     @builtin(position) position: vec4f,
     @location(0) side: vec2f,
     @location(1) color: vec3f,
-    // In meters from the lamp, and where the walls are.
+    // In meters from the lamp, and where the walls are. Both as if it was not turned.
     @location(2) away: vec2f,
     @location(3) @interpolate(flat, either) walls: vec4f,
 }
@@ -438,10 +438,13 @@ fn lamp_vertex(
     @location(0) place: vec4f,
     @location(1) color: vec4f,
     @location(2) walls: vec4f,
+    @location(3) turn: f32,
 ) -> Pool {
     var out: Pool;
     let corner = vec2f(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
-    let at = (place.xz + corner * place.w - view.places.zw) / view.air.z;
+    // Turned with its walls.
+    let side = turned(vec3f(corner.x, 0.0, corner.y), turn).xz;
+    let at = (place.xz + side * place.w - view.places.zw) / view.air.z;
     out.position = vec4f(at.x, -at.y, 0.0, 1.0);
     out.side = corner;
     out.color = color.rgb;

@@ -88,6 +88,8 @@ pub struct Lamp {
     pub color: Color,
     /// Where walls stop it: meters from it to -X, -Z, +X and +Z. `None` if nothing does.
     pub walls: Option<[f32; 4]>,
+    /// How its walls are turned, in radians, as [`Instance::turn`].
+    pub turn: f32,
 }
 
 impl Default for Look {
