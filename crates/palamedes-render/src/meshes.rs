@@ -19,8 +19,10 @@ use crate::gpu::{Gpu, clear_value, extent, texture_entry};
 use crate::model::Vertex;
 use crate::model::{to_linear, to_srgb};
 use crate::scene::GroupData;
+use crate::visible::{Chooser, Chosen, Draw, INSTANCE_BYTES, Mesh, Sight, add_instance};
 use crate::{
-    Frame, Image, Instance, Lamp, Look, Material, Model, ModelId, RenderError, Scene, Shape, Size,
+    Frame, Image, Instance, Lamp, Material, Model, ModelId, Quality, RenderError, Scene, Shape,
+    Size,
 };
 
 /// Every image of a model ends with this size, because they share one texture with many layers.
@@ -32,33 +34,17 @@ const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Of what the passes of the corners leave.
 const NEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const SAMPLES: u32 = 4;
-const SHADOW_SIDE: u32 = 2048;
 /// How far from the target there are shadows, for each meter between it and the eye.
 const SHADOW_REACH: f32 = 1.2;
 const VERTEX_BYTES: u64 = 36;
+/// Of them, the first ones say where it is.
+const PLACE_BYTES: u64 = 12;
 const LAMP_BYTES: u64 = 40;
 const LAMP_SIDE: u32 = 1024;
 /// The same number is in the shader.
 const GLOW_HEIGHT: u32 = 270;
-const INSTANCE_BYTES: u64 = 24;
 /// Two matrices and fifteen vectors.
 const VIEW_BYTES: u64 = 2 * 64 + 15 * 16;
-
-/// Where the triangles of a model are in the buffer of indices.
-struct Mesh {
-    near: Range<u32>,
-    far: Option<(Range<u32>, f32)>,
-}
-
-impl Mesh {
-    fn at(&self, distance: f32) -> Range<u32> {
-        match &self.far {
-            Some((far, from)) if distance >= *from => far.clone(),
-            _ => self.near.clone(),
-        }
-    }
-}
 
 /// What a group left in the GPU. An empty buffer has no place there.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,23 +55,24 @@ struct GroupBuffers {
 
 #[derive(Clone, Debug, PartialEq)]
 struct ShapeBuffers {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
+    triangles: Triangles,
     count: u32,
 }
 
-/// One command: some copies of one model.
-struct Draw {
-    /// The group, or `None` for what moves.
-    group: Option<usize>,
-    indices: Range<u32>,
-    instances: Range<usize>,
+/// Vertices and indices, twice. `bare` only has places: a corner with a normal for each face is one
+/// vertex there and not three, so what does not paint takes half of the time. The same range of
+/// indices gives the same triangles in both.
+#[derive(Clone, Debug, PartialEq)]
+struct Triangles {
+    full: [wgpu::Buffer; 2],
+    bare: [wgpu::Buffer; 2],
 }
 
 /// The textures that have the size of the window.
 struct Targets {
     size: Size,
-    color: wgpu::TextureView,
+    /// Without it, the scene is drawn straight to `joined`.
+    color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
     /// `color`, with its samples joined.
     joined: wgpu::TextureView,
@@ -105,10 +92,10 @@ struct CornerTargets {
 
 pub(crate) struct MeshRenderer {
     meshes: Vec<Mesh>,
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
+    triangles: Triangles,
     view: wgpu::Buffer,
     view_group: wgpu::BindGroup,
+    surface: Surface,
     surface_group: wgpu::BindGroup,
     /// Of the image that a pass leaves to the next one.
     before_layout: wgpu::BindGroupLayout,
@@ -122,9 +109,11 @@ pub(crate) struct MeshRenderer {
     lamp_pipeline: wgpu::RenderPipeline,
     lamps: wgpu::Buffer,
     lamp_target: wgpu::TextureView,
-    shadow: wgpu::TextureView,
+    /// With the pixels of each side.
+    shadow: (wgpu::TextureView, u32),
     shadow_pipeline: wgpu::RenderPipeline,
-    pipeline: wgpu::RenderPipeline,
+    /// With whether it is for smooth edges.
+    pipeline: (wgpu::RenderPipeline, bool),
     finish_pipeline: wgpu::RenderPipeline,
     targets: Option<Targets>,
     /// By the address of the group. The `Weak` keeps it from being used by another one.
@@ -133,7 +122,18 @@ pub(crate) struct MeshRenderer {
     materials: Vec<(Material, u8)>,
     /// One copy that changes nothing: a shape is drawn as if it was a model.
     itself: wgpu::Buffer,
-    moving: wgpu::Buffer,
+    chooser: Chooser,
+    /// The copies that were put together for this frame.
+    joined: wgpu::Buffer,
+}
+
+/// What a surface of the scene reads. It is kept to put it together again with other shadows.
+struct Surface {
+    shader: wgpu::ShaderModule,
+    layouts: [wgpu::BindGroupLayout; 2],
+    layers: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    shadow_sampler: wgpu::Sampler,
 }
 
 impl MeshRenderer {
@@ -164,29 +164,17 @@ impl MeshRenderer {
                 Ok((material.clone(), layer))
             })
             .collect::<Result<_, RenderError>>()?;
-        let buffer = |contents: &[u8], usage| {
-            let label = Some("palamedes models");
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
-        };
-        let vertices = buffer(&packed.vertices, wgpu::BufferUsages::VERTEX);
-        let indices = buffer(&packed.indices, wgpu::BufferUsages::INDEX);
+        let triangles =
+            Triangles::new(device, "palamedes models", &packed.vertices, &packed.indices);
         let itself = Instance::new(ModelId { index: 0, bounds: [Vec3::ZERO; 2] }, Vec3::ZERO);
-        let itself = buffer(&instance_bytes([&itself]), wgpu::BufferUsages::VERTEX);
+        let itself = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("palamedes models"),
+            contents: &instance_bytes(&[itself]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let layers = upload_layers(gpu, &packed.images);
 
-        let shadow = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("palamedes shadows"),
-                size: extent(Size { width: SHADOW_SIDE, height: SHADOW_SIDE }),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
+        let shadow = shadow_texture(device, Quality::default().shadows);
         let view = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("palamedes scene view"),
             size: VIEW_BYTES,
@@ -280,103 +268,34 @@ impl MeshRenderer {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let surface_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("palamedes scene"),
-            layout: &surface_layout,
-            entries: &[
-                entry(0, wgpu::BindingResource::TextureView(&layers)),
-                entry(1, wgpu::BindingResource::Sampler(&sampler)),
-                entry(2, wgpu::BindingResource::TextureView(&shadow)),
-                entry(3, wgpu::BindingResource::Sampler(&shadow_sampler)),
-                entry(4, wgpu::BindingResource::TextureView(&lamp_target)),
-            ],
-        });
-
         let shader = device.create_shader_module(wgpu::include_wgsl!("meshes.wgsl"));
-        let pipeline = |vertex,
-                        fragment: Option<(&str, wgpu::TextureFormat)>,
-                        layouts: &[_],
-                        buffers: &[_],
-                        depth,
-                        samples| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("palamedes scene"),
-                bind_group_layouts: layouts,
-                ..Default::default()
-            });
-            let targets = fragment.map(|(_, format)| [Some(format.into())]);
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("palamedes scene"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vertex),
-                    compilation_options: Default::default(),
-                    buffers,
-                },
-                // Both sides are drawn: leaves, clothes and fences are thin.
-                primitive: Default::default(),
-                depth_stencil: depth,
-                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
-                fragment: fragment.zip(targets.as_ref()).map(|((entry_point, _), targets)| {
-                    wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(entry_point),
-                        compilation_options: Default::default(),
-                        targets,
-                    }
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let copies = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: VERTEX_BYTES,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4,
-                    8 => Unorm8x4
-                ],
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: INSTANCE_BYTES,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32, 7 => Unorm8x4],
-            }),
-        ];
-        let depth = |bias| {
-            Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias,
-            })
-        };
         let shadow_bias = wgpu::DepthBiasState { constant: 1, slope_scale: 1.5, clamp: 0.0 };
-        let shadow_pipeline =
-            pipeline("shadow_vertex", None, &[Some(&view_layout)], &copies, depth(shadow_bias), 1);
-        let scene_pipeline = pipeline(
-            "vertex",
-            Some(("fragment", SCENE_FORMAT)),
-            &[Some(&view_layout), Some(&surface_layout), Some(&before_layout)],
-            &copies,
-            depth(Default::default()),
-            SAMPLES,
+        let shadow_pipeline = pipeline(
+            device,
+            &shader,
+            ("shadow_vertex", None),
+            &[Some(&view_layout)],
+            Reads::Places(shadow_bias),
+            1,
         );
         let near_pipeline = pipeline(
-            "vertex",
-            Some(("near_fragment", NEAR_FORMAT)),
+            device,
+            &shader,
+            ("near_vertex", Some(("near_fragment", NEAR_FORMAT))),
             &[Some(&view_layout)],
-            &copies,
-            depth(Default::default()),
+            Reads::Places(Default::default()),
             1,
         );
         let over_screen = |fragment, format| {
             let layouts = [Some(&view_layout), None, Some(&before_layout), Some(&before_layout)];
-            pipeline("finish_vertex", Some((fragment, format)), &layouts, &[], None, 1)
+            pipeline(
+                device,
+                &shader,
+                ("finish_vertex", Some((fragment, format))),
+                &layouts,
+                Reads::Nothing,
+                1,
+            )
         };
         let glow_pipelines = ["shine_fragment", "aside_fragment", "upward_fragment"]
             .map(|fragment| over_screen(fragment, SCENE_FORMAT));
@@ -385,13 +304,22 @@ impl MeshRenderer {
         let soften_pipeline = over_screen("soften_fragment", NEAR_FORMAT);
         let finish_pipeline = over_screen("finish_fragment", format);
 
+        let surface = Surface {
+            shader,
+            layouts: [view_layout, surface_layout],
+            layers,
+            sampler,
+            shadow_sampler,
+        };
+        let smooth = Quality::default().smooth;
         Ok(Self {
             meshes,
-            vertices,
-            indices,
+            triangles,
             view,
             view_group,
-            surface_group,
+            surface_group: surface.group(device, &shadow.0, &lamp_target),
+            pipeline: (surface.pipeline(device, &before_layout, smooth), smooth),
+            surface,
             before_layout,
             nothing_before,
             near_pipeline,
@@ -403,13 +331,13 @@ impl MeshRenderer {
             lamp_target,
             shadow,
             shadow_pipeline,
-            pipeline: scene_pipeline,
             finish_pipeline,
             targets: None,
             groups: HashMap::new(),
             materials,
             itself,
-            moving: instance_buffer(device, 64 * INSTANCE_BYTES),
+            chooser: Chooser::default(),
+            joined: instance_buffer(device, 64 * INSTANCE_BYTES as u64),
         })
     }
 
@@ -424,41 +352,61 @@ impl MeshRenderer {
         scene: &Scene,
     ) -> Result<wgpu::RenderPass<'a>, RenderError> {
         self.upload_groups(gpu, scene)?;
-        let moving = self.sort_moving(scene)?;
-        let bytes = instance_bytes(moving.iter().map(|(_, instance)| *instance));
-        if bytes.len() as u64 > self.moving.size() {
-            self.moving = instance_buffer(&gpu.device, (bytes.len() as u64).next_power_of_two());
-        }
-        gpu.queue.write_buffer(&self.moving, 0, &bytes);
+        let window = size;
+        let scale = scene.quality.scale.clamp(0.25, 1.0);
+        let size = Size {
+            width: ((size.width as f32 * scale).round() as u32).max(1),
+            height: ((size.height as f32 * scale).round() as u32).max(1),
+        };
+        self.follow_quality(gpu, scene.quality);
 
         let view_projection = scene.camera.view_projection(size, scene.view_distance);
-        let (shadow, reach) = shadow_view(scene);
-        let view = view_bytes(frame, scene, size, view_projection, shadow, reach);
+        let (shadow, reach) = shadow_view(scene, self.shadow.1);
+        let pixel =
+            if scene.quality.shadows > 0 { 2.0 * reach / self.shadow.1 as f32 } else { 0.0 };
+        let meters = [reach, pixel];
+        let view = view_bytes(frame, scene, [size, window], view_projection, shadow, meters);
         gpu.queue.write_buffer(&self.view, 0, &view);
+
+        self.chooser.clear(self.meshes.len());
+        let sight = Sight::of_eye(view_projection, scene);
+        let seen = self.chooser.choose(&self.meshes, scene, &sight)?;
+        let shaded = if scene.quality.shadows > 0 {
+            let sight = Sight::of_sun(shadow, view_projection, scene);
+            Some(self.chooser.choose(&self.meshes, scene, &sight)?)
+        } else {
+            None
+        };
+        let bytes = &self.chooser.bytes;
+        if bytes.len() as u64 > self.joined.size() {
+            self.joined = instance_buffer(&gpu.device, (bytes.len() as u64).next_power_of_two());
+        }
+        gpu.queue.write_buffer(&self.joined, 0, bytes);
 
         let targets = match self.targets.take() {
             Some(targets)
                 if targets.size == size
+                    && targets.color.is_some() == scene.quality.smooth
                     && targets.corners.is_some() == scene.look.corners.is_some()
                     && targets.glow.is_some() == (scene.look.glow > 0.0) =>
             {
                 targets
             }
-            _ => self.create_targets(&gpu.device, size, &scene.look),
+            _ => self.create_targets(&gpu.device, size, scene),
         };
 
-        {
+        if let Some(shaded) = &shaded {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("palamedes shadows"),
                 depth_stencil_attachment: Some(depth_attachment(
-                    &self.shadow,
+                    &self.shadow.0,
                     wgpu::StoreOp::Store,
                 )),
                 ..Default::default()
             });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.view_group, &[]);
-            self.draw_copies(&mut pass, scene, &moving, shadow);
+            self.draw_chosen(&mut pass, scene, shaded, true);
         }
         if !scene.lamps.is_empty() {
             let bytes = lamp_bytes(&scene.lamps);
@@ -480,7 +428,7 @@ impl MeshRenderer {
                     begin_near_pass(encoder, &corners.near.0, Some(depth), wgpu::Color::WHITE);
                 pass.set_pipeline(&self.near_pipeline);
                 pass.set_bind_group(0, &self.view_group, &[]);
-                self.draw_copies(&mut pass, scene, &moving, view_projection);
+                self.draw_chosen(&mut pass, scene, &seen, true);
             }
             for (pipeline, from, to) in [
                 (&self.corners_pipeline, &corners.near, &corners.noisy),
@@ -498,12 +446,16 @@ impl MeshRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("palamedes scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.color,
+                    view: targets.color.as_ref().unwrap_or(&targets.joined),
                     depth_slice: None,
-                    resolve_target: Some(&targets.joined),
+                    resolve_target: targets.color.as_ref().map(|_| &targets.joined),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(linear_clear(frame.clear_color)),
-                        store: wgpu::StoreOp::Discard,
+                        store: if targets.color.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(depth_attachment(
@@ -512,12 +464,12 @@ impl MeshRenderer {
                 )),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(&self.pipeline.0);
             pass.set_bind_group(0, &self.view_group, &[]);
             pass.set_bind_group(1, &self.surface_group, &[]);
             let before = targets.corners.as_ref().map(|corners| &corners.soft.1);
             pass.set_bind_group(2, before.unwrap_or(&self.nothing_before), &[]);
-            self.draw_copies(&mut pass, scene, &moving, view_projection);
+            self.draw_chosen(&mut pass, scene, &seen, false);
         }
         if let Some([first, second]) = &targets.glow {
             let steps = [(&targets.finish, first), (&first.1, second), (&second.1, first)];
@@ -541,6 +493,24 @@ impl MeshRenderer {
         Ok(pass)
     }
 
+    /// Makes again what depends on the quality, if it changed.
+    fn follow_quality(&mut self, gpu: &Gpu, quality: Quality) {
+        let largest = gpu.device.limits().max_texture_dimension_2d.min(8192);
+        // Without shadows the last ones stay: nobody reads them.
+        let side = match quality.shadows {
+            0 => self.shadow.1,
+            side => side.clamp(256, largest),
+        };
+        if side != self.shadow.1 {
+            self.shadow = shadow_texture(&gpu.device, side);
+            self.surface_group = self.surface.group(&gpu.device, &self.shadow.0, &self.lamp_target);
+        }
+        if quality.smooth != self.pipeline.1 {
+            let new = self.surface.pipeline(&gpu.device, &self.before_layout, quality.smooth);
+            self.pipeline = (new, quality.smooth);
+        }
+    }
+
     /// Sends the groups that were not there, and forgets the ones that nobody keeps.
     fn upload_groups(&mut self, gpu: &Gpu, scene: &Scene) -> Result<(), RenderError> {
         self.groups.retain(|_, (group, _)| group.strong_count() > 0);
@@ -552,24 +522,21 @@ impl MeshRenderer {
             for (model, _) in &group.0.models {
                 self.mesh(*model)?;
             }
-            let buffer = |contents: &[u8], usage| {
-                let label = Some("palamedes group");
-                let new = wgpu::util::BufferInitDescriptor { label, contents, usage };
-                gpu.device.create_buffer_init(&new)
-            };
             let GroupData { instances, shape, .. } = &*group.0;
-            let copies = (!instances.is_empty())
-                .then(|| buffer(&instance_bytes(instances), wgpu::BufferUsages::VERTEX));
+            let label = "palamedes group";
+            let copies = (!instances.is_empty()).then(|| {
+                gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: &instance_bytes(instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            });
             let shape = if shape.is_empty() {
                 None
             } else {
-                let indices: Vec<u8> =
-                    shape.indices.iter().flat_map(|index| index.to_ne_bytes()).collect();
-                Some(ShapeBuffers {
-                    vertices: buffer(&self.shape_bytes(shape)?, wgpu::BufferUsages::VERTEX),
-                    indices: buffer(&indices, wgpu::BufferUsages::INDEX),
-                    count: shape.indices.len() as u32,
-                })
+                let vertices = self.shape_bytes(shape)?;
+                let triangles = Triangles::new(&gpu.device, label, &vertices, &shape.indices);
+                Some(ShapeBuffers { triangles, count: shape.indices.len() as u32 })
             };
             self.groups.insert(key, (Arc::downgrade(&group.0), GroupBuffers { copies, shape }));
         }
@@ -595,84 +562,45 @@ impl MeshRenderer {
         Ok(bytes)
     }
 
-    /// What moves, with the triangles that each copy uses, next to the others that use the same.
-    fn sort_moving<'a>(
-        &self,
-        scene: &'a Scene,
-    ) -> Result<Vec<(Range<u32>, &'a Instance)>, RenderError> {
-        let mut sorted = Vec::with_capacity(scene.moving.len());
-        for instance in &scene.moving {
-            let (center, radius) = instance.ball();
-            let away = scene.camera.eye.distance(center) - radius;
-            sorted.push((self.mesh(instance.model.index)?.at(away), instance));
-        }
-        sorted.sort_by_key(|(indices, _)| indices.start);
-        Ok(sorted)
-    }
-
     fn mesh(&self, index: usize) -> Result<&Mesh, RenderError> {
         let loaded = self.meshes.len();
         self.meshes.get(index).ok_or(RenderError::UnknownModel { index, loaded })
     }
 
-    /// Draws what is inside of `clip`, the same with the eye and with the sun.
-    fn draw_copies(
+    /// With `bare`, for a pipeline that only reads places.
+    fn draw_chosen(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         scene: &Scene,
-        moving: &[(Range<u32>, &Instance)],
-        clip: Mat4,
+        chosen: &Chosen,
+        bare: bool,
     ) {
-        let sides = sides(clip);
-        let mut draws = Vec::new();
-        let mut shapes = Vec::new();
-        for (place, group) in scene.groups.iter().enumerate() {
-            let group = &group.0;
-            if !is_inside(&sides, group.center, group.radius) {
-                continue;
-            }
-            shapes.extend(self.buffers(scene, place).and_then(|buffers| buffers.shape.as_ref()));
-            // The same in the shadows, so that what is seen and its shadow have the same shape.
-            let away = scene.camera.eye.distance(group.center) - group.radius;
-            draws.extend(group.models.iter().map(|(model, instances)| Draw {
-                group: Some(place),
-                indices: self.meshes[*model].at(away),
-                instances: instances.clone(),
-            }));
-        }
-        let mut start = 0;
-        for same in moving.chunk_by(|(a, _), (b, _)| a == b) {
-            let instances = start..start + same.len();
-            start = instances.end;
-            draws.push(Draw { group: None, indices: same[0].0.clone(), instances });
-        }
-
-        for ShapeBuffers { vertices, indices, count } in shapes {
-            pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.set_vertex_buffer(1, self.itself.slice(..));
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
-        }
         // Without models their buffers are empty, and they cannot be used.
-        if draws.is_empty() {
-            return;
+        if !chosen.draws.is_empty() {
+            self.triangles.set(pass, bare);
         }
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for Draw { group, indices, instances } in draws {
+        for Draw { group, indices, instances } in &chosen.draws {
             let buffer = match group {
                 Some(place) => {
-                    let copies = self.buffers(scene, place).and_then(|all| all.copies.as_ref());
+                    let copies = self.buffers(scene, *place).and_then(|all| all.copies.as_ref());
                     let Some(copies) = copies else { continue };
                     copies
                 }
-                None => &self.moving,
+                None => &self.joined,
             };
             // WebGL2 cannot start from an instance: the buffer has to start there.
-            let bytes =
-                instances.start as u64 * INSTANCE_BYTES..instances.end as u64 * INSTANCE_BYTES;
-            pass.set_vertex_buffer(1, buffer.slice(bytes));
-            pass.draw_indexed(indices, 0, 0..instances.len() as u32);
+            let [start, end] =
+                [instances.start, instances.end].map(|at| (at * INSTANCE_BYTES) as u64);
+            pass.set_vertex_buffer(1, buffer.slice(start..end));
+            pass.draw_indexed(indices.clone(), 0, 0..instances.len() as u32);
+        }
+        // They are mostly floors: at the end, what is over them is not painted twice.
+        for &place in &chosen.shapes {
+            let shape = self.buffers(scene, place).and_then(|buffers| buffers.shape.as_ref());
+            let Some(ShapeBuffers { triangles, count }) = shape else { continue };
+            triangles.set(pass, bare);
+            pass.set_vertex_buffer(1, self.itself.slice(..));
+            pass.draw_indexed(0..*count, 0, 0..1);
         }
     }
 
@@ -681,7 +609,8 @@ impl MeshRenderer {
         self.groups.get(&key).map(|(_, buffers)| buffers)
     }
 
-    fn create_targets(&self, device: &wgpu::Device, size: Size, look: &Look) -> Targets {
+    fn create_targets(&self, device: &wgpu::Device, size: Size, scene: &Scene) -> Targets {
+        let Scene { look, quality, .. } = scene;
         let texture = |size, format, sample_count, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -706,8 +635,8 @@ impl MeshRenderer {
         let (joined, finish) = read(size, SCENE_FORMAT);
         Targets {
             size,
-            color: texture(size, SCENE_FORMAT, SAMPLES, none),
-            depth: texture(size, DEPTH_FORMAT, SAMPLES, none),
+            color: quality.smooth.then(|| texture(size, SCENE_FORMAT, samples(true), none)),
+            depth: texture(size, DEPTH_FORMAT, samples(quality.smooth), none),
             joined,
             finish,
             glow: (look.glow > 0.0).then(|| {
@@ -730,7 +659,7 @@ impl MeshRenderer {
 struct Packed {
     vertices: Vec<u8>,
     count: u32,
-    indices: Vec<u8>,
+    indices: Vec<u32>,
     /// Without repeating. The layer 0 is white, so the first one is in the layer 1.
     images: Vec<Arc<Image>>,
 }
@@ -761,13 +690,57 @@ impl Packed {
             let layer = vertex.image.map_or(0, |image| layers[image]);
             add_vertex(&mut self.vertices, vertex, layer);
         }
-        let start = (self.indices.len() / 4) as u32;
+        let start = self.indices.len() as u32;
         // WebGL2 cannot add the first vertex by itself.
         let indices = model.indices.iter().map(|index| index + self.count);
-        self.indices.extend(indices.flat_map(u32::to_ne_bytes));
+        self.indices.extend(indices);
         self.count += model.vertices.len() as u32;
         Ok(start..start + model.indices.len() as u32)
     }
+}
+
+impl Triangles {
+    fn new(device: &wgpu::Device, label: &str, vertices: &[u8], indices: &[u32]) -> Self {
+        let buffer = |contents: &[u8], usage| {
+            let new = wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage };
+            device.create_buffer_init(&new)
+        };
+        let both = |vertices: &[u8], indices: &[u32]| {
+            let indices: Vec<u8> = indices.iter().flat_map(|index| index.to_ne_bytes()).collect();
+            [
+                buffer(vertices, wgpu::BufferUsages::VERTEX),
+                buffer(&indices, wgpu::BufferUsages::INDEX),
+            ]
+        };
+        let (places, corners) = bare(vertices, indices);
+        Self { full: both(vertices, indices), bare: both(&places, &corners) }
+    }
+
+    fn set(&self, pass: &mut wgpu::RenderPass<'_>, bare: bool) {
+        let [vertices, indices] = if bare { &self.bare } else { &self.full };
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+    }
+}
+
+/// The places of some vertices without repeating, and the same triangles with them.
+fn bare(vertices: &[u8], indices: &[u32]) -> (Vec<u8>, Vec<u32>) {
+    let mut places = Vec::new();
+    let mut found: HashMap<&[u8], u32> = HashMap::new();
+    let own: Vec<u32> = vertices
+        .as_chunks::<{ VERTEX_BYTES as usize }>()
+        .0
+        .iter()
+        .map(|vertex| {
+            let place = &vertex[..PLACE_BYTES as usize];
+            let next = found.len() as u32;
+            *found.entry(place).or_insert_with(|| {
+                places.extend_from_slice(place);
+                next
+            })
+        })
+        .collect();
+    (places, indices.iter().map(|index| own[*index as usize]).collect())
 }
 
 fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, layer: u8) {
@@ -883,14 +856,9 @@ fn halved(image: &Image) -> Image {
     Image { size: Size { width: half as u32, height: half as u32 }, pixels }
 }
 
-fn instance_bytes<'a>(instances: impl IntoIterator<Item = &'a Instance>) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for Instance { position, turn, scale, tint, lit, .. } in instances {
-        for value in [position.x, position.y, position.z, *turn, *scale] {
-            bytes.extend(value.to_ne_bytes());
-        }
-        bytes.extend([tint.r, tint.g, tint.b, (lit.clamp(0.0, 1.0) * 255.0).round() as u8]);
-    }
+fn instance_bytes(instances: &[Instance]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(instances.len() * INSTANCE_BYTES);
+    instances.iter().for_each(|instance| add_instance(&mut bytes, instance));
     bytes
 }
 
@@ -918,7 +886,7 @@ fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 }
 
 /// What the sun sees around the target, and how many meters to each side.
-fn shadow_view(scene: &Scene) -> (Mat4, f32) {
+fn shadow_view(scene: &Scene, side: u32) -> (Mat4, f32) {
     let camera = &scene.camera;
     let away = camera.eye.distance(camera.target);
     let reach = (away * SHADOW_REACH).clamp(10.0, scene.view_distance.max(10.0));
@@ -926,7 +894,7 @@ fn shadow_view(scene: &Scene) -> (Mat4, f32) {
     let up = if to_sun.y.abs() > 0.99 { Vec3::NEG_Z } else { Vec3::Y };
     let turn = rh::view::look_to_mat4(Vec3::ZERO, -to_sun, up);
     // In whole pixels of the shadow: otherwise its edges tremble when the camera moves.
-    let pixel = 2.0 * reach / SHADOW_SIDE as f32;
+    let pixel = 2.0 * reach / side as f32;
     let target = turn.transform_point3(camera.target);
     let center = (target / pixel).round() * pixel;
     // What is tall and out of the square can also give shadow.
@@ -945,10 +913,12 @@ fn shadow_view(scene: &Scene) -> (Mat4, f32) {
 fn view_bytes(
     frame: &Frame,
     scene: &Scene,
-    size: Size,
+    // What the scene has, and the window.
+    [size, window]: [Size; 2],
     view: Mat4,
     shadow: Mat4,
-    reach: f32,
+    // In meters, and how many of them has a pixel.
+    [reach, pixel]: [f32; 2],
 ) -> Vec<u8> {
     let light = |color: crate::Color| {
         Vec3::new(f32::from(color.r), f32::from(color.g), f32::from(color.b))
@@ -966,15 +936,15 @@ fn view_bytes(
     let wind = look.clouds.map_or(glam::Vec2::ZERO, |clouds| clouds.offset);
     let vectors = [
         camera.eye.extend(*view_distance),
-        // With the size of a pixel of the shadow, in meters.
-        sun.direction.normalize_or(Vec3::Y).extend(2.0 * reach / SHADOW_SIDE as f32),
+        // With the size of a pixel of the shadow, in meters. With 0 there are none.
+        sun.direction.normalize_or(Vec3::Y).extend(pixel),
         (light(sun.color) * sun.intensity).extend(0.0),
         light(sun.ambient).extend(0.0),
         light(sun.ground).extend(0.0),
         light(frame.clear_color).extend(0.0),
         forward.extend(0.0),
-        (right * half * aspect).extend(0.0),
-        (up * half).extend(0.0),
+        (right * half * aspect).extend(window.width as f32),
+        (up * half).extend(window.height as f32),
         Vec4::new(look.exposure, look.contrast, look.saturation, look.vignette),
         corners,
         haze.map_or(Vec4::ZERO, |haze| light(haze.color).extend(1.0 / haze.distance.max(0.01))),
@@ -994,16 +964,6 @@ fn view_bytes(
     values.chain(vectors.iter().flat_map(|v| v.to_array())).flat_map(f32::to_ne_bytes).collect()
 }
 
-/// The six planes around what `clip` shows. What is inside is on the positive side of all of them.
-fn sides(clip: Mat4) -> [Vec4; 6] {
-    let [x, y, z, w] = [0, 1, 2, 3].map(|row| clip.row(row));
-    [w + x, w - x, w + y, w - y, z, w - z].map(|side| side / side.truncate().length())
-}
-
-fn is_inside(sides: &[Vec4; 6], center: Vec3, radius: f32) -> bool {
-    sides.iter().all(|side| side.dot(center.extend(1.0)) >= -radius)
-}
-
 /// To read what a pass left.
 fn read_group(
     device: &wgpu::Device,
@@ -1017,6 +977,135 @@ fn read_group(
             binding: 0,
             resource: wgpu::BindingResource::TextureView(view),
         }],
+    })
+}
+
+const fn samples(smooth: bool) -> u32 {
+    if smooth { 4 } else { 1 }
+}
+
+fn shadow_texture(device: &wgpu::Device, side: u32) -> (wgpu::TextureView, u32) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("palamedes shadows"),
+        size: extent(Size { width: side, height: side }),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    (texture.create_view(&Default::default()), side)
+}
+
+impl Surface {
+    fn group(
+        &self,
+        device: &wgpu::Device,
+        shadow: &wgpu::TextureView,
+        lamps: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("palamedes scene"),
+            layout: &self.layouts[1],
+            entries: &[
+                entry(0, wgpu::BindingResource::TextureView(&self.layers)),
+                entry(1, wgpu::BindingResource::Sampler(&self.sampler)),
+                entry(2, wgpu::BindingResource::TextureView(shadow)),
+                entry(3, wgpu::BindingResource::Sampler(&self.shadow_sampler)),
+                entry(4, wgpu::BindingResource::TextureView(lamps)),
+            ],
+        })
+    }
+
+    fn pipeline(
+        &self,
+        device: &wgpu::Device,
+        before: &wgpu::BindGroupLayout,
+        smooth: bool,
+    ) -> wgpu::RenderPipeline {
+        let [view, surface] = &self.layouts;
+        pipeline(
+            device,
+            &self.shader,
+            ("vertex", Some(("fragment", SCENE_FORMAT))),
+            &[Some(view), Some(surface), Some(before)],
+            Reads::Everything,
+            samples(smooth),
+        )
+    }
+}
+
+/// What a pipeline takes from each vertex.
+enum Reads {
+    /// It covers the whole target.
+    Nothing,
+    /// How far each place is, a bit moved.
+    Places(wgpu::DepthBiasState),
+    Everything,
+}
+
+fn pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    (vertex, fragment): (&str, Option<(&str, wgpu::TextureFormat)>),
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    reads: Reads,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    let buffer = |array_stride, step_mode, attributes| {
+        Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
+    };
+    let copy = &wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32, 7 => Unorm8x4];
+    let copies = buffer(INSTANCE_BYTES as u64, wgpu::VertexStepMode::Instance, copy);
+    let places = &wgpu::vertex_attr_array![0 => Float32x3];
+    let everything = &wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4, 8 => Unorm8x4
+    ];
+    let each = wgpu::VertexStepMode::Vertex;
+    let (buffers, bias) = match reads {
+        Reads::Nothing => (vec![], None),
+        Reads::Places(bias) => (vec![buffer(PLACE_BYTES, each, places), copies], Some(bias)),
+        Reads::Everything => {
+            (vec![buffer(VERTEX_BYTES, each, everything), copies], Some(Default::default()))
+        }
+    };
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("palamedes scene"),
+        bind_group_layouts: layouts,
+        ..Default::default()
+    });
+    let targets = fragment.map(|(_, format)| [Some(format.into())]);
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("palamedes scene"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vertex),
+            compilation_options: Default::default(),
+            buffers: &buffers,
+        },
+        // Both sides are drawn: leaves, clothes and fences are thin.
+        primitive: Default::default(),
+        depth_stencil: bias.map(|bias| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias,
+        }),
+        multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
+        fragment: fragment.zip(targets.as_ref()).map(|((entry_point, _), targets)| {
+            wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                targets,
+            }
+        }),
+        multiview_mask: None,
+        cache: None,
     })
 }
 
@@ -1138,6 +1227,26 @@ mod tests {
         assert_eq!(resized(&large, 2), board);
     }
 
+    #[test]
+    fn a_place_that_is_repeated_is_sent_once() {
+        let corner = |x: f32, normal: Vec3| Vertex {
+            position: Vec3::new(x, 0.0, 0.0),
+            normal,
+            ..Material::plain(Color::rgb(9, 9, 9)).look
+        };
+        let mut bytes = Vec::new();
+        for (x, normal) in [(1.0, Vec3::X), (2.0, Vec3::X), (1.0, Vec3::Y), (3.0, Vec3::Y)] {
+            add_vertex(&mut bytes, &corner(x, normal), 0);
+        }
+        let (places, indices) = bare(&bytes, &[0, 1, 2, 2, 3, 0]);
+        assert_eq!(indices, [0, 1, 0, 0, 2, 0]);
+        let expected = [1.0_f32, 0.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0];
+        assert_eq!(
+            places,
+            expected.iter().flat_map(|value| value.to_ne_bytes()).collect::<Vec<_>>()
+        );
+    }
+
     fn scene() -> Scene {
         Scene {
             camera: Camera3d::around(Vec3::ZERO, 100.0, 0.0, 0.8),
@@ -1153,30 +1262,20 @@ mod tests {
             lamps: vec![],
             view_distance: 500.0,
             look: Default::default(),
+            quality: Default::default(),
         }
-    }
-
-    #[test]
-    fn only_what_can_be_seen_is_inside() {
-        let scene = scene();
-        let sides = sides(scene.camera.view_projection(Size { width: 160, height: 90 }, 500.0));
-        assert!(is_inside(&sides, Vec3::ZERO, 1.0));
-        assert!(!is_inside(&sides, Vec3::new(200.0, 0.0, 0.0), 1.0));
-        assert!(is_inside(&sides, Vec3::new(200.0, 0.0, 0.0), 180.0));
-        assert!(!is_inside(&sides, scene.camera.eye + Vec3::Z * 20.0, 5.0), "behind");
-        assert!(!is_inside(&sides, Vec3::new(0.0, 0.0, -900.0), 5.0), "too far");
     }
 
     #[test]
     fn the_shadow_moves_in_whole_pixels() {
         let mut scene = scene();
-        let (first, reach) = shadow_view(&scene);
+        let (first, reach) = shadow_view(&scene, 2048);
         scene.camera.eye.x += 0.37;
         scene.camera.target.x += 0.37;
-        let (second, _) = shadow_view(&scene);
+        let (second, _) = shadow_view(&scene, 2048);
         let point = Vec3::new(3.0, 1.0, 2.0);
         let moved = first.project_point3(point) - second.project_point3(point);
-        let pixels = moved * SHADOW_SIDE as f32 / 2.0;
+        let pixels = moved * 1024.0;
         assert!(reach > 100.0 && pixels.x.abs() > 0.5, "{pixels}");
         assert!((pixels.x - pixels.x.round()).abs() < 0.01, "{pixels}");
         assert!((pixels.y - pixels.y.round()).abs() < 0.01, "{pixels}");
@@ -1191,7 +1290,6 @@ mod tests {
         let gpu = pollster::block_on(Gpu::new(&adapter)).expect("device");
         let model = Model { vertices: vec![], indices: vec![], images: vec![], far: None };
         let mut renderer = MeshRenderer {
-            meshes: vec![Mesh { near: 0..0, far: Some((3..6, 50.0)) }],
             ..MeshRenderer::new(&gpu, &[model], &[], crate::gpu::SURFACE_FORMAT).expect("renderer")
         };
         let copy = Instance::new(ModelId { index: 0, bounds: [Vec3::ZERO; 2] }, Vec3::ZERO);
@@ -1207,10 +1305,5 @@ mod tests {
         renderer.upload_groups(&gpu, &scene).expect("groups");
         assert_eq!(renderer.groups.len(), 2);
         assert_eq!(renderer.groups[&key].1, sent, "it was sent again");
-
-        // From 50 meters on, the simple version.
-        scene.moving = vec![copy, Instance { position: scene.camera.eye, ..copy }];
-        let sorted = renderer.sort_moving(&scene).expect("moving");
-        assert_eq!([&sorted[0].0, &sorted[1].0], [&(0..0), &(3..6)]);
     }
 }

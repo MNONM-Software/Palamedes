@@ -15,7 +15,8 @@ use palamedes_core::Random;
 use palamedes_platform::{FrameInfo, PlatformError, WindowConfig, run};
 use palamedes_render::{
     Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Look,
-    Material, MaterialId, Model, RenderError, Scene, Shape, Sprite, Sun, Textures, Vec2, Vec3,
+    Material, MaterialId, Model, Quality, RenderError, Scene, Shape, Sprite, Sun, Textures, Vec2,
+    Vec3,
 };
 
 const PAINTS: [Color; 4] = [
@@ -78,6 +79,7 @@ fn main() -> Result<(), PlatformError> {
                 vignette: 0.2,
                 ..Default::default()
             },
+            quality: Quality::default(),
         };
         Frame { scene: Some(scene), ..Frame::new(Color::rgb(170, 190, 205), camera, sprites) }
     };

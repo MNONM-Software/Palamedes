@@ -4,8 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use palamedes_render::{
     Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Light,
-    Lighting, Look, Material, MaterialId, Model, RenderError, Scene, Shape, Size, Sprite, Sun,
-    Textures, Vec2, Vec3,
+    Lighting, Look, Material, MaterialId, Model, Quality, RenderError, Scene, Shape, Size, Sprite,
+    Sun, Textures, Vec2, Vec3,
 };
 
 const SIZE: Size = Size { width: 80, height: 60 };
@@ -121,6 +121,7 @@ fn above(groups: Vec<Group>) -> Frame {
         lamps: vec![],
         view_distance: 1000.0,
         look: Look::default(),
+        quality: Quality::default(),
     };
     let camera = Camera { center: Vec2::ZERO, min_visible_height: 60 };
     Frame { scene: Some(scene), ..Frame::new(SKY, camera, vec![]) }
@@ -306,6 +307,38 @@ fn from_far_away_the_simple_model_is_used() {
         scene(&mut frame).groups = vec![];
         scene(&mut frame).moving = vec![copy];
         assert_eq!(capture(&textures, &frame).expect("capture"), still);
+    }
+}
+
+#[test]
+fn a_game_can_ask_for_less_work() {
+    let (textures, floor, wall) = floor_and("wall");
+    let wall = Group::new(vec![Instance::new(wall, Vec3::new(0.0, 20.0, 0.0))]);
+    let mut frame = above(vec![floor, wall]);
+    scene(&mut frame).sun.direction = Vec3::new(1.0, 1.0, 0.0);
+    let best = capture(&textures, &frame).expect("capture");
+    let mut with = |quality| {
+        scene(&mut frame).quality = quality;
+        capture(&textures, &frame).expect("capture")
+    };
+    let darkest = |image: &Image| image.pixels.chunks(4).map(|pixel| pixel[0]).min();
+    assert_eq!(darkest(&best), Some(0), "there is no shadow");
+    let sunny = with(Quality { shadows: 0, ..Quality::default() });
+    // The darkest is the background, at the sides of the floor.
+    let dark = darkest(&sunny);
+    assert!(dark >= Some(SKY.r - 2), "without shadows there is still one: {dark:?}");
+    for quality in [
+        Quality { smooth: false, ..Quality::default() },
+        Quality { shadows: 1024, ..Quality::default() },
+        Quality { scale: 0.5, ..Quality::default() },
+        Quality { smooth: false, shadows: 512, scale: 0.7, detail: 0.5 },
+    ] {
+        let image = with(quality);
+        assert_eq!(image.size, best.size);
+        // Only the edges change.
+        let pairs = image.pixels.chunks(4).zip(best.pixels.chunks(4));
+        let other = pairs.filter(|(a, b)| a[0].abs_diff(b[0]) > 12).count();
+        assert!(other * 10 < best.pixels.len() / 4, "{quality:?}: {other}");
     }
 }
 

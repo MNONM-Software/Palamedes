@@ -4,7 +4,7 @@ struct View {
     shadow: mat4x4f,
     // And how far it sees.
     eye: vec4f,
-    // Towards the sun, and the meters of a pixel of the shadow.
+    // Towards the sun, and the meters of a pixel of the shadow, or 0 without shadows.
     sun: vec4f,
     sun_light: vec4f,
     // From the sky, and from the floor.
@@ -12,7 +12,8 @@ struct View {
     ground: vec4f,
     // What is far fades into this.
     background: vec4f,
-    // Of the eye. The last two reach the right and the upper side of the screen, at one meter.
+    // Of the eye. The last two reach the right and the upper side of the screen, at one meter. Their
+    // last numbers are the pixels of the window.
     forward: vec4f,
     right: vec4f,
     up: vec4f,
@@ -57,6 +58,13 @@ struct Corner {
     @location(8) emission: vec4f,
 }
 
+// The same, for what only needs to know where things are.
+struct Bare {
+    @location(0) position: vec3f,
+    @location(5) copy_place: vec4f,
+    @location(6) copy_scale: f32,
+}
+
 struct Surface {
     @builtin(position) position: vec4f,
     @location(0) world: vec3f,
@@ -76,8 +84,8 @@ fn turned(vector: vec3f, angle: f32) -> vec3f {
     return vec3f(c * vector.x + s * vector.z, vector.y, c * vector.z - s * vector.x);
 }
 
-fn world_place(in: Corner) -> vec3f {
-    return in.copy_place.xyz + turned(in.position * in.copy_scale, in.copy_place.w);
+fn world_place(position: vec3f, copy_place: vec4f, copy_scale: f32) -> vec3f {
+    return copy_place.xyz + turned(position * copy_scale, copy_place.w);
 }
 
 fn to_linear(color: vec3f) -> vec3f {
@@ -93,14 +101,25 @@ fn to_srgb(color: vec3f) -> vec3f {
 }
 
 @vertex
-fn shadow_vertex(in: Corner) -> @builtin(position) vec4f {
-    return view.shadow * vec4f(world_place(in), 1.0);
+fn shadow_vertex(in: Bare) -> @builtin(position) vec4f {
+    return view.shadow * vec4f(world_place(in.position, in.copy_place, in.copy_scale), 1.0);
+}
+
+struct Near {
+    @builtin(position) position: vec4f,
+    @location(0) world: vec3f,
+}
+
+@vertex
+fn near_vertex(in: Bare) -> Near {
+    let world = world_place(in.position, in.copy_place, in.copy_scale);
+    return Near(view.view_projection * vec4f(world, 1.0), world);
 }
 
 @vertex
 fn vertex(in: Corner) -> Surface {
     var out: Surface;
-    out.world = world_place(in);
+    out.world = world_place(in.position, in.copy_place, in.copy_scale);
     out.position = view.view_projection * vec4f(out.world, 1.0);
     out.normal = turned(in.normal.xyz, in.copy_place.w);
     out.place = in.place;
@@ -115,6 +134,10 @@ fn vertex(in: Corner) -> Surface {
 // The part of the sun that arrives, from 0 to 1. Mixes nine places, for a soft edge: with a sun
 // that moves, the pixels of a hard one would be seen jumping.
 fn sunlit(world: vec3f, normal: vec3f) -> f32 {
+    // What looks to the other side has no sun to lose.
+    if view.sun.w <= 0.0 || dot(normal, view.sun.xyz) <= 0.0 {
+        return 1.0;
+    }
     // A bit out of the surface, so that it does not give shadow to itself.
     let place = view.shadow * vec4f(world + normal * view.sun.w * 1.5, 1.0);
     let point = vec2f(place.x + 1.0, 1.0 - place.y) / 2.0;
@@ -226,9 +249,10 @@ fn unpack_normal(packed: vec2f) -> vec3f {
 }
 
 @fragment
-fn near_fragment(in: Surface) -> @location(0) vec4f {
+fn near_fragment(in: Near) -> @location(0) vec4f {
     let away = in.world - view.eye.xyz;
-    var normal = normalize(in.normal);
+    // Of the triangle: its vertices have no normal.
+    var normal = normalize(cross(dpdx(in.world), dpdy(in.world)));
     if dot(normal, away) > 0.0 {
         normal = -normal;
     }
@@ -462,24 +486,33 @@ fn lamp_fragment(in: Pool) -> @location(0) vec4f {
     return vec4f(in.color * near * free, 1.0);
 }
 
+// Mixes the four nearest pixels of an image, at a part of its size.
+fn between(image: texture_2d<f32>, part: vec2f) -> vec3f {
+    let last = vec2i(textureDimensions(image)) - 1;
+    let point = part * vec2f(last + 1) - 0.5;
+    let first = vec2i(floor(point));
+    let mixed = point - floor(point);
+    var near = array<vec3f, 4>();
+    for (var index = 0; index < 4; index++) {
+        let pixel = clamp(first + vec2i(index & 1, index >> 1u), vec2i(0), last);
+        near[index] = textureLoad(image, pixel, 0).rgb;
+    }
+    return mix(mix(near[0], near[1], mixed.x), mix(near[2], near[3], mixed.x), mixed.y);
+}
+
 // The screen expects the sRGB numbers.
 @fragment
 fn finish_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    var color = textureLoad(before, vec2i(position.xy), 0).rgb;
-    let part = position.xy / vec2f(textureDimensions(before));
+    let window = vec2f(view.right.w, view.up.w);
+    let part = position.xy / window;
+    var color: vec3f;
+    if all(vec2f(textureDimensions(before)) == window) {
+        color = textureLoad(before, vec2i(position.xy), 0).rgb;
+    } else {
+        color = between(before, part);
+    }
     if view.air.y > 0.0 {
-        // Between the four nearest pixels.
-        let last = vec2i(textureDimensions(spilled)) - 1;
-        let point = part * vec2f(last + 1) - 0.5;
-        let first = vec2i(floor(point));
-        let mixed = point - floor(point);
-        var glow = array<vec3f, 4>();
-        for (var index = 0; index < 4; index++) {
-            let pixel = clamp(first + vec2i(index & 1, index >> 1u), vec2i(0), last);
-            glow[index] = textureLoad(spilled, pixel, 0).rgb;
-        }
-        let low = mix(glow[0], glow[1], mixed.x);
-        color += mix(low, mix(glow[2], glow[3], mixed.x), mixed.y) * view.air.y;
+        color += between(spilled, part) * view.air.y;
     }
     let side = part * 2.0 - 1.0;
     let dark = view.look.w * smoothstep(0.3, 2.0, dot(side, side));

@@ -24,6 +24,23 @@ pub struct Scene {
     /// In meters. What is far fades into `Frame::clear_color`, and from here on it is not drawn.
     pub view_distance: f32,
     pub look: Look,
+    pub quality: Quality,
+}
+
+/// How much work a scene gives to the GPU. The default is for a computer that can take it: a game lets the
+/// player choose. It can change at any time, but not in every frame: some parts are made again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    /// The edges of things without steps. It asks for four times the memory.
+    pub smooth: bool,
+    /// The pixels of each side of the image of the shadows: 2048, or 1024 for softer and cheaper ones.
+    /// With 0 the sun gives no shadow.
+    pub shadows: u32,
+    /// The part of the pixels of each side of the window that the scene has, up to 1. With less it is
+    /// blurred. Sprites are not.
+    pub scale: f32,
+    /// Multiplies the distance from where the simple models are used.
+    pub detail: f32,
 }
 
 /// How the light of a scene is shown. The default changes nothing.
@@ -107,6 +124,12 @@ impl Default for Look {
     }
 }
 
+impl Default for Quality {
+    fn default() -> Self {
+        Self { smooth: true, shadows: 2048, scale: 1.0, detail: 1.0 }
+    }
+}
+
 /// The light that comes from the sky.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sun {
@@ -157,8 +180,9 @@ pub struct Instance {
 
 /// Copies that stay where they are. Cloning it is free: the clones are the same group.
 ///
-/// It is skipped when it is out of the screen, and rebuilding it costs more the larger it is. A
-/// piece of the map of a few hundred meters works well.
+/// It is skipped when it is out of the screen, and rebuilding it costs more the larger it is. The copies
+/// that are near are chosen one by one, so a huge one also costs more there. A piece of the map of a few
+/// hundred meters works well.
 #[derive(Clone, Debug)]
 pub struct Group(pub(crate) Arc<GroupData>);
 
@@ -168,9 +192,13 @@ pub(crate) struct GroupData {
     pub instances: Vec<Instance>,
     /// The places of `instances` that each model uses.
     pub models: Vec<(usize, Range<usize>)>,
+    /// A ball that contains each one of `instances`.
+    pub balls: Vec<(Vec3, f32)>,
     pub shape: Shape,
     pub center: Vec3,
     pub radius: f32,
+    /// The height of its lowest part.
+    pub low: f32,
 }
 
 /// What a ray found.
@@ -340,12 +368,13 @@ impl Group {
         instances.sort_by_key(|instance| instance.model.index);
         let mut models: Vec<(usize, Range<usize>)> = Vec::new();
         let mut corners = [Vec3::INFINITY, Vec3::NEG_INFINITY];
+        let balls: Vec<_> = instances.iter().map(Instance::ball).collect();
         for (place, instance) in instances.iter().enumerate() {
             match models.last_mut() {
                 Some((model, range)) if *model == instance.model.index => range.end = place + 1,
                 _ => models.push((instance.model.index, place..place + 1)),
             }
-            let (center, radius) = instance.ball();
+            let (center, radius) = balls[place];
             corners = [corners[0].min(center - radius), corners[1].max(center + radius)];
         }
         for vertex in &shape.vertices {
@@ -354,7 +383,7 @@ impl Group {
         let nothing = instances.is_empty() && shape.vertices.is_empty();
         let [low, high] = if nothing { [Vec3::ZERO; 2] } else { corners };
         let (center, radius) = ((low + high) / 2.0, (high - low).length() / 2.0);
-        Self(Arc::new(GroupData { instances, models, shape, center, radius }))
+        Self(Arc::new(GroupData { instances, models, balls, shape, center, radius, low: low.y }))
     }
 
     pub fn instances(&self) -> &[Instance] {
@@ -453,6 +482,7 @@ mod tests {
             lamps: vec![],
             view_distance: 100.0,
             look: Look::default(),
+            quality: Default::default(),
         };
         let at = |x| Ray { origin: Vec3::new(x, 1.0, 50.0), direction: Vec3::NEG_Z };
         let found = scene.pick(at(4.0)).expect("a wall");

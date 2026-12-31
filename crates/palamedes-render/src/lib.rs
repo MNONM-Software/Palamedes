@@ -23,6 +23,7 @@ mod renderer;
 mod scene;
 mod shape;
 mod sprites;
+mod visible;
 mod window;
 
 pub use camera::Camera;
@@ -38,7 +39,7 @@ pub use model::{Model, ModelId};
 #[cfg(feature = "overlay")]
 pub use overlay::Overlay;
 pub use scene::{
-    Camera3d, Clouds, Corners, Group, Haze, Hit, Instance, Lamp, Look, Ray, Scene, Sun,
+    Camera3d, Clouds, Corners, Group, Haze, Hit, Instance, Lamp, Look, Quality, Ray, Scene, Sun,
 };
 pub use shape::{Material, MaterialId, Shape};
 pub use window::{WindowRenderer, WindowTarget};
