@@ -57,7 +57,8 @@ struct Corner {
     @location(4) surface: vec4u,
     // Of the copy: where it is and how much it is turned.
     @location(5) copy_place: vec4f,
-    @location(6) copy_scale: f32,
+    // Its scale, and how much it is turned around its front.
+    @location(6) copy_size: vec2f,
     // With how much it shines.
     @location(7) copy_tint: vec4f,
     // Its last number is the layer of what shines.
@@ -68,7 +69,8 @@ struct Corner {
 struct Bare {
     @location(0) position: vec3f,
     @location(5) copy_place: vec4f,
-    @location(6) copy_scale: f32,
+    // Its scale, and how much it is turned around its front.
+    @location(6) copy_size: vec2f,
 }
 
 struct Surface {
@@ -92,8 +94,15 @@ fn turned(vector: vec3f, angle: f32) -> vec3f {
     return vec3f(c * vector.x + s * vector.z, vector.y, c * vector.z - s * vector.x);
 }
 
-fn world_place(position: vec3f, copy_place: vec4f, copy_scale: f32) -> vec3f {
-    return copy_place.xyz + turned(position * copy_scale, copy_place.w);
+// Around its front, as a wheel.
+fn spun(vector: vec3f, angle: f32) -> vec3f {
+    let c = cos(angle);
+    let s = sin(angle);
+    return vec3f(c * vector.x - s * vector.y, s * vector.x + c * vector.y, vector.z);
+}
+
+fn world_place(position: vec3f, copy_place: vec4f, copy_size: vec2f) -> vec3f {
+    return copy_place.xyz + turned(spun(position, copy_size.y) * copy_size.x, copy_place.w);
 }
 
 fn to_linear(color: vec3f) -> vec3f {
@@ -110,7 +119,7 @@ fn to_srgb(color: vec3f) -> vec3f {
 
 @vertex
 fn shadow_vertex(in: Bare) -> @builtin(position) vec4f {
-    return view.shadow * vec4f(world_place(in.position, in.copy_place, in.copy_scale), 1.0);
+    return view.shadow * vec4f(world_place(in.position, in.copy_place, in.copy_size), 1.0);
 }
 
 struct Near {
@@ -120,16 +129,16 @@ struct Near {
 
 @vertex
 fn near_vertex(in: Bare) -> Near {
-    let world = world_place(in.position, in.copy_place, in.copy_scale);
+    let world = world_place(in.position, in.copy_place, in.copy_size);
     return Near(view.view_projection * vec4f(world, 1.0), world);
 }
 
 @vertex
 fn vertex(in: Corner) -> Surface {
     var out: Surface;
-    out.world = world_place(in.position, in.copy_place, in.copy_scale);
+    out.world = world_place(in.position, in.copy_place, in.copy_size);
     out.position = view.view_projection * vec4f(out.world, 1.0);
-    out.normal = turned(in.normal.xyz, in.copy_place.w);
+    out.normal = turned(spun(in.normal.xyz, in.copy_size.y), in.copy_place.w);
     out.place = in.place;
     let tint = mix(vec3f(1.0), to_linear(in.copy_tint.rgb), in.color.a);
     out.color = to_linear(in.color.rgb) * tint;

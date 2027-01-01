@@ -1193,7 +1193,7 @@ fn pipeline(
     let buffer = |array_stride, step_mode, attributes| {
         Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
     };
-    let copy = &wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32, 7 => Unorm8x4];
+    let copy = &wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x2, 7 => Unorm8x4];
     let copies = buffer(INSTANCE_BYTES as u64, wgpu::VertexStepMode::Instance, copy);
     let places = &wgpu::vertex_attr_array![0 => Float32x3];
     let everything = &wgpu::vertex_attr_array![

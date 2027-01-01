@@ -216,6 +216,9 @@ pub struct Instance {
     pub position: Vec3,
     /// Around the vertical, in radians. Seen from above, to the left.
     pub turn: f32,
+    /// Around its own front, that is its +Z, before `turn`: the blades of a mill, or a wheel. In radians, and to
+    /// the left for who looks at it from the front.
+    pub spin: f32,
     pub scale: f32,
     /// Multiplies the materials whose name starts with `tint`.
     pub tint: Color,
@@ -332,7 +335,7 @@ impl Ray {
 
     /// The distance to the box of a copy, turned as it is.
     fn meets(&self, instance: &Instance) -> Option<f32> {
-        let back = Mat4::from_rotation_y(-instance.turn);
+        let back = instance.way().transpose();
         let scale = instance.scale;
         let origin = back.transform_vector3(self.origin - instance.position);
         let direction = back.transform_vector3(self.direction);
@@ -345,12 +348,18 @@ impl Ray {
 impl Instance {
     pub const fn new(model: ModelId, position: Vec3) -> Self {
         let tint = Color::rgb(255, 255, 255);
-        Self { model, position, turn: 0.0, scale: 1.0, tint, lit: 1.0, tag: None }
+        Self { model, position, turn: 0.0, spin: 0.0, scale: 1.0, tint, lit: 1.0, tag: None }
     }
 
     #[must_use]
     pub const fn turned(self, turn: f32) -> Self {
         Self { turn, ..self }
+    }
+
+    /// Around its own front, as a wheel. Its middle is the origin of the model.
+    #[must_use]
+    pub const fn spun(self, spin: f32) -> Self {
+        Self { spin, ..self }
     }
 
     #[must_use]
@@ -375,17 +384,22 @@ impl Instance {
         Self { tag: Some(Tag { name, id }), ..self }
     }
 
+    /// From the model to how it is placed, without its scale.
+    fn way(&self) -> Mat4 {
+        Mat4::from_rotation_y(self.turn) * Mat4::from_rotation_z(self.spin)
+    }
+
     /// A ball that contains it.
     pub(crate) fn ball(&self) -> (Vec3, f32) {
         let [low, high] = self.model.bounds;
-        let center = Mat4::from_rotation_y(self.turn).transform_vector3((low + high) / 2.0);
+        let center = self.way().transform_vector3((low + high) / 2.0);
         (self.position + center * self.scale, (high - low).length() / 2.0 * self.scale)
     }
 
     /// The eight corners of its box.
     fn corners(&self) -> [Vec3; 8] {
         let [low, high] = self.model.bounds;
-        let turn = Mat4::from_rotation_y(self.turn);
+        let turn = self.way();
         std::array::from_fn(|index| {
             let side = |bit: usize| (index >> bit & 1) as f32;
             let part = Vec3::new(side(0), side(1), side(2));
@@ -543,6 +557,10 @@ mod tests {
         // Twice as large, it reaches there.
         scene.groups = vec![Group::new(vec![wall(0.0, 2).turned(quarter).scaled(2.0)])];
         assert!(scene.pick(at(1.5)).is_some());
+        // As a wheel, it stands on its side: it reaches 5 meters up, and not to the left.
+        scene.groups = vec![Group::new(vec![wall(0.0, 2).spun(quarter)])];
+        let up = Ray { origin: Vec3::new(-2.0, 4.5, 50.0), direction: Vec3::NEG_Z };
+        assert!(scene.pick(up).is_some() && scene.pick(at(4.0)).is_none());
     }
 
     #[test]

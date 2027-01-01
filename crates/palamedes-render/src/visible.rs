@@ -7,7 +7,7 @@ use glam::{Mat4, Vec3, Vec4};
 use crate::scene::GroupData;
 use crate::{Instance, RenderError, Scene};
 
-pub(crate) const INSTANCE_BYTES: usize = 24;
+pub(crate) const INSTANCE_BYTES: usize = 28;
 /// With fewer copies than this, or when some are out of the screen, one more command costs more than sending them again next to the
 /// other ones that use the same model.
 const MANY: usize = 100;
@@ -188,14 +188,14 @@ fn indices(mesh: &Mesh, is_simple: bool) -> Range<u32> {
 }
 
 pub(crate) fn add_instance(bytes: &mut Vec<u8>, copy: &Instance) {
-    let Instance { position, turn, scale, tint, lit, .. } = copy;
+    let Instance { position, turn, spin, scale, tint, lit, .. } = copy;
     let mut packed = [0; INSTANCE_BYTES];
-    let values = [position.x, position.y, position.z, *turn, *scale];
+    let values = [position.x, position.y, position.z, *turn, *scale, *spin];
     for (place, value) in packed.as_chunks_mut::<4>().0.iter_mut().zip(values) {
         *place = value.to_ne_bytes();
     }
     let lit = (lit.clamp(0.0, 1.0) * 255.0).round() as u8;
-    packed[20..].copy_from_slice(&[tint.r, tint.g, tint.b, lit]);
+    packed[24..].copy_from_slice(&[tint.r, tint.g, tint.b, lit]);
     bytes.extend_from_slice(&packed);
 }
 

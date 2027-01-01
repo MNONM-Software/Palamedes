@@ -298,6 +298,33 @@ fn a_relief_turns_the_light_of_a_flat_piece() {
 }
 
 #[test]
+fn a_copy_spins_around_its_front_with_its_light() {
+    let mut models = Model::from_glb(&glb(&[("blade", 10.0, [1.0; 3])], None)).expect("models");
+    let mut textures = Textures::new();
+    let id = textures.add_model(models.remove("blade").expect("blade"));
+    let shown = |turn: f32, spin: f32| {
+        let copy = Instance::new(id, Vec3::ZERO).turned(turn).spun(spin);
+        let mut frame = above(vec![Group::new(vec![copy])]);
+        scene(&mut frame).sun.direction = Vec3::new(-0.8, 0.6, 0.0);
+        let image = capture(&textures, &frame).expect("capture");
+        let is_sky = |x, y| close(at(&image, x, y), [SKY.r, SKY.g, SKY.b]);
+        let wide = (0..SIZE.width).filter(|&x| !is_sky(x, 30)).count();
+        let high = (0..SIZE.height).filter(|&y| !is_sky(40, y)).count();
+        (wide, high, at(&image, 40, 30)[0])
+    };
+    let (wide, high, light) = shown(0.0, 0.0);
+    assert_eq!(wide, high);
+    // To its left it looks at the sun, and it is seen narrower. To the right it gets dark.
+    let (narrow, same, bright) = shown(0.0, 0.9);
+    assert!(narrow + 4 < wide && same == high && bright > light + 20, "{narrow} {same} {bright}");
+    let (_, _, dark) = shown(0.0, -0.9);
+    assert!(dark + 60 < light, "{dark} {light}");
+    // Once turned, it spins around where its front is then.
+    let (wide, narrow, _) = shown(std::f32::consts::FRAC_PI_2, 0.9);
+    assert!(narrow + 4 < wide, "{narrow} {wide}");
+}
+
+#[test]
 fn what_shines_can_have_an_image_and_vertices_can_have_stains() {
     let png = halves([255; 3], [0; 3]);
     let glb = glb(&[("screen", 1.0, [0.0; 3]), ("stain", 1.0, [1.0; 3])], Some(&png));
