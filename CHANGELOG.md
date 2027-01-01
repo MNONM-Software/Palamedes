@@ -2,7 +2,7 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
-## Sin publicar
+
 - `palamedes-render`: las imágenes que no entran en una textura de 2048×2048 van a otras capas, hasta ocho. Un juego que entra
   en una no cambia en nada.
 - `examples`: `layers`. El CI lo compara en el navegador con la captura de PC.

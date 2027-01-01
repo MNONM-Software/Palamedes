@@ -5,7 +5,7 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
-### Más imágenes que las de una textura: aprobado por MNONM, los detalles los decidió Claude
+### Más imágenes que las de una textura (`0.19.0`): aprobado por MNONM, los detalles los decidió Claude
 QuitaPenas tiene diez personas con once expresiones y varios gestos cada una, y no entran en 2048×2048.
 - **El atlas puede tener hasta ocho capas de 2048×2048.** Todos los sprites siguen saliendo en una sola orden, en el orden del
   juego. **Descartado:** una textura de 4096, que no todos los navegadores soportan y se vuelve a llenar, y varios atlas
