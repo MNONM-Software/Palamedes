@@ -2,7 +2,7 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
-## Sin publicar
+## 0.22.0 (01/01/2027)
 - `palamedes-platform`: música en bucle. `Music::from_ogg` lee de una a ocho capas en OGG Vorbis, que suenan juntas, y
   `Audio::play_music` dice qué tema suena y con qué volumen cada capa. Cambiar de tema o de volumen es gradual.
   `Audio::stop_music` la apaga.

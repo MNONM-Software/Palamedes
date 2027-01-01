@@ -20,7 +20,7 @@ MNONM pidió mejorar los caminos y el suelo del city builder. Faltaban líneas, 
 
 ## 31/12/2026
 
-### Música por capas: aprobada por MNONM, los detalles los decidió Claude
+### Música por capas (`0.22.0`): aprobada por MNONM, los detalles los decidió Claude
 Ya la pidieron dos juegos, Ludo Magic y QuitaPenas. MNONM eligió las capas antes que un tema de un solo archivo.
 - **Un tema es hasta ocho archivos que suenan juntos,** por ejemplo uno por instrumento. Así la música acompaña lo que pasa sin
   cambiar de tema. **Costo:** se descomprimen todas, también las que están en silencio, para que no se desfasen.
