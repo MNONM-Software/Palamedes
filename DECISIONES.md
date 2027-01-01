@@ -5,6 +5,13 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 01/01/2027
 
+### Girar sobre el frente (`0.25.0`): decidido por Claude, a revisar por MNONM
+El city builder suma molinos de viento, y una copia sólo sabía girar sobre la vertical: las aspas no podían dar vueltas.
+- **Un segundo ángulo, `Instance::spin`,** alrededor del frente del modelo (+Z) y antes del otro giro. Alcanza para aspas, ruedas y
+  ventiladores. **Descartado:** una rotación libre (un cuaternión), que pesa 16 bytes por copia en lugar de 4 y complica armar cada una,
+  y guardar muchos modelos ya girados, que se ven a saltos.
+- **Costo:** cada copia pesa 28 bytes en lugar de 24, y cada vértice calcula un giro más.
+
 ### Humo y fuego (`0.24.0`): decidido por Claude, a revisar por MNONM
 MNONM pidió sumar al motor lo necesario para mejorar las llamas y el humo del city builder, que eran cuerpos enteros.
 - **Bolas suaves que siempre miran al ojo** (`Scene::puffs`), como los sprites: muchas, una encima de la otra, hacen una columna de

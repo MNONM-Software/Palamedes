@@ -330,6 +330,9 @@ vez los píxeles que cubre: unas decenas por columna alcanzan, y muchas grandes 
 Un `Shape` sigue las reglas de los grupos: se arma una vez, y de nuevo sólo si cambia. `Scene::pick` no lo ve: para eso está el
 lugar del piso.
 
+**Aspas, ruedas y ventiladores** son un modelo aparte, con el eje en su origen y mirando hacia +Z. `Instance::new(aspas, eje).turned(hacia)
+.spun(segundos * 1.5)` los hace girar: `spun` es alrededor de su frente, y `turned` dice para dónde mira. Van en `Scene::moving`.
+
 `Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. Los modelos no tienen transparencias (un vidrio) ni animaciones, y con
 escena no se usa `lighting`.
 

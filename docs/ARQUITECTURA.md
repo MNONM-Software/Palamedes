@@ -190,7 +190,7 @@ Se separa en tres casos:
 - **Lo que no se usa no se calcula:** sin `corners`, sin `glow` y sin faroles, esos pasos no se hacen.
 - **Qué se dibuja:** lo que está a la vista, y lo que está afuera si su sombra cae adentro. Cada copia que está lejos usa la
   versión simple de su modelo, también para su sombra. Lo elige `visible.rs`, que no habla con la placa.
-- **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 24 bytes, una sola vez. Si un grupo tiene
+- **Grupos:** la placa los recuerda mientras el juego los conserve. Por copia viajan 28 bytes, una sola vez. Si un grupo tiene
   menos de 100 copias de un modelo, o se ve a medias, las que se ven se juntan con las de otros grupos y viajan en cada frame: es
   más barato que una orden por grupo.
 - **Dos copias de cada modelo:** una completa para la escena, y otra sólo con lugares para las sombras y los rincones.

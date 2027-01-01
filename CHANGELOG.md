@@ -2,6 +2,13 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.25.0 (01/01/2027)
+- `palamedes-render`: una copia también gira sobre su frente, como una rueda o las aspas de un molino: `Instance::spun`. El eje pasa
+  por el origen del modelo, y se suma al giro de siempre (`turned`). Las sombras, la luz y los clics lo siguen.
+
+**Cómo migrar:** `Instance` tiene un campo más, `spin`. El que usa `Instance::new` no cambia nada, y el que nombra todos los campos
+agrega `spin: 0.0`. Un juego 2D no cambia.
+
 ## 0.24.0 (01/01/2027)
 - `palamedes-render`: humo, fuego, polvo y vapor. `Scene::puffs` son bolas suaves (`Puff`) que dejan ver lo de atrás: el juego las
   mueve, las agranda y las apaga. Toman la luz del sol y la bruma, no dan sombra, y con `lit` brillan solas. Sin ninguna, no cuestan
