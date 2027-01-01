@@ -5,6 +5,19 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 31/12/2026
 
+### Modelos con relieve, manchas e imágenes que brillan (`0.20.0`): decidido por Claude, a revisar por MNONM
+MNONM vio planos los modelos del city builder y pidió volumen, detalles y mejores texturas.
+- **Se revisa «no se sumó relieve en las imágenes de los modelos»** (`0.16.0`). De lejos no se nota, pero ese juego se mira también
+  a 60 metros, y ahí una pared lisa parece de cartón.
+- **Todo sale del `.glb`, con lo que el formato ya define.** El juego no agrega código, y Blender lo exporta solo.
+- **El relieve se orienta con una cuenta en cada píxel,** a partir de cómo cambian el lugar y la imagen. **Descartado:** mandar la
+  dirección en cada vértice, que los hace pesar 4 bytes más a todos, también a los que no tienen relieve.
+- **Las tres imágenes de un material van en la misma pila.** Sus números viajan en dos bytes que estaban libres: un vértice pesa lo
+  mismo. **Costo:** cada imagen de relieve ocupa en la placa lo mismo que una de color, y comparten el límite de imágenes.
+- **Una pared que le da la espalda al sol queda a la sombra aunque su relieve mire al sol.** Si no, aparecían brillos de noche.
+- **Costo medido:** en una ciudad de 7.073 habitantes, a 1920×1080 en una RTX 3070, 0,1 a 0,25 ms más por frame. Incluye los
+  detalles que se sumaron a los modelos.
+
 ### Más imágenes que las de una textura (`0.19.0`): aprobado por MNONM, los detalles los decidió Claude
 QuitaPenas tiene diez personas con once expresiones y varios gestos cada una, y no entran en 2048×2048.
 - **El atlas puede tener hasta ocho capas de 2048×2048.** Todos los sprites siguen saliendo en una sola orden, en el orden del

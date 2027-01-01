@@ -2,6 +2,17 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.20.0 (31/12/2026)
+- `palamedes-render`: los modelos muestran más de lo que trae su `.glb`:
+  - El relieve (`normalTexture`): un ladrillo o una teja cambian la luz, sin sumar triángulos.
+  - La imagen de lo que brilla (`emissiveTexture`): una ventana prendida deja ver qué hay adentro.
+  - El color de los vértices (`COLOR_0`), que oscurece o tiñe la imagen: manchas, humedad y rincones pintados en el modelo.
+- Vale también para las piezas que hace el juego con `Material::from_glb`.
+
+**Cómo migrar:** no hay que cambiar nada. Si un `.glb` ya traía alguna de las tres cosas, ahora se ve: si no gusta, se saca al
+exportarlo. Las imágenes de un mismo material tienen que usar las mismas coordenadas, y si no, el error dice cuál es. Un juego 2D
+no cambia.
+
 ## 0.19.0 (31/12/2026)
 - `palamedes-render`: las imágenes que no entran en una textura de 2048×2048 van a otras capas, hasta ocho. Un juego que entra
   en una no cambia en nada.
