@@ -88,7 +88,7 @@ trunk serve --open               # or `trunk serve sprite.html --open` for anoth
 ## Create a game
 
 ```bash
-cargo install --git https://github.com/MNONM-Software/Palamedes.git --tag v0.23.0 palamedes-cli
+cargo install --git https://github.com/MNONM-Software/Palamedes.git --tag v0.24.0 palamedes-cli
 palamedes new my-game
 cd my-game
 cargo run --features dev
@@ -198,7 +198,7 @@ Los demás ejemplos están en [la tabla de arriba](#2-run-the-examples).
 ### Crear y publicar un juego
 
 ```bash
-cargo install --git https://github.com/MNONM-Software/Palamedes.git --tag v0.23.0 palamedes-cli
+cargo install --git https://github.com/MNONM-Software/Palamedes.git --tag v0.24.0 palamedes-cli
 palamedes new mi-juego
 cd mi-juego
 cargo run --features dev                   # la tecla a la izquierda del 1 abre las herramientas

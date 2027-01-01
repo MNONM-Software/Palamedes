@@ -5,6 +5,22 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 01/01/2027
 
+### Humo y fuego (`0.24.0`): decidido por Claude, a revisar por MNONM
+MNONM pidió sumar al motor lo necesario para mejorar las llamas y el humo del city builder, que eran cuerpos enteros.
+- **Bolas suaves que siempre miran al ojo** (`Scene::puffs`), como los sprites: muchas, una encima de la otra, hacen una columna de
+  humo. **Descartado:** modelos transparentes, que hay que ordenar cara por cara, y un humo con volumen, que en cada píxel lee muchas
+  veces y en WebGL2 no entra en una placa modesta.
+- **El juego las mueve.** El motor no sabe cuándo nace ni cuándo se apaga cada una, y así sirven para fuego, polvo o vapor.
+  **Descartado:** un sistema de partículas con emisores y curvas, que es mucho para lo que hoy se necesita.
+- **La forma se calcula en la placa,** con un ruido. No hay que cargar ninguna imagen, y cambiando un número el humo se revuelve.
+- **Se revisa «un vidrio o el humo siguen sin estar»** (`0.21.0`): el humo está, y va al final, ordenado de lejos a cerca. Un vidrio
+  sigue sin estar.
+- **Se cuentan un poco más cerca del ojo,** para que un techo no las corte con una línea. **Descartado:** suavizar ese corte leyendo la
+  profundidad, que en WebGL2 choca con los bordes suaves. **Costo:** pueden asomar apenas delante de una pared que las tapa.
+- **El fuego suma su luz y además resplandece, y el humo tapa ese resplandor.** Por eso son dos órdenes distintas a la placa.
+- **Costo medido:** en una ciudad de 7.000 habitantes, a 1920×1080 en una RTX 3070 y en el navegador, tres incendios de 88 bolas cada
+  uno suman 0,5 ms de placa de cerca y 0,1 de lejos.
+
 ### Terreno con relieve y lagos (`0.23.0`): decidido por Claude, a revisar por MNONM
 MNONM pidió un terreno más realista para el city builder, con lagos, montañas y bosques, y aprobó las dos partes nuevas del motor.
 - **El juego arma el terreno, y el motor sólo lo dibuja** (`Shape::ground`). Las alturas, los cortes y qué va en cada lugar son

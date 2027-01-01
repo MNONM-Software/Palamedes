@@ -208,10 +208,13 @@ Se separa en tres casos:
   hay de cada uno, el tinte y hacia dónde miran. Cada píxel lee sólo los materiales que tiene. Cuenta como sólido: da sombra.
 - **Agua (`Shape::water`):** se dibuja al final y no da sombra. La profundidad que trae cada esquina decide cuánto se ve el fondo y
   dónde termina la orilla.
+- **Humo y fuego (`Scene::puffs`, en `puffs.rs`):** van al final de la escena, de lejos a cerca. Cada una es un cuadrado que mira al ojo,
+  con 28 bytes, y su forma sale de un ruido en la placa. Se comparan con la profundidad de su frente, y no la escriben. Las que brillan
+  suman a la parte de la imagen que dice qué resplandece, y las otras la tapan: cada cambio entre unas y otras es una orden más.
 - **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
   la contiene. Se calcula en el procesador. Las piezas del juego no cuentan.
 - **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
-- **Límites:** sin transparencias salvo lo pintado y el agua, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
+- **Límites:** sin transparencias salvo lo pintado, el agua y el humo, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
   huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.
 - **Trampa de `wgpu` en web:** una textura con 6, 12 o 18 capas se toma por un cubo y se ve negra. El motor agrega una.
 

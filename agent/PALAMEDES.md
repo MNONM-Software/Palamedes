@@ -212,6 +212,7 @@ fn scene(blocks: &[Group], cars: Vec<Instance>) -> Scene {
         groups: blocks.to_vec(), // gratis: son los mismos grupos
         moving: cars,
         lamps: vec![], // luces chicas cerca del piso, como las de una calle
+        puffs: vec![], // humo, fuego o polvo
         view_distance: 1500.0,
         look: Look { corners: Some(Corners { strength: 1.0, reach: 3.0 }), ..Look::default() },
         quality: Quality::default(), // la mejor. Conviene que la elija quien juega
@@ -302,10 +303,34 @@ fn land(grass: MaterialId, sand: MaterialId, side: u32, heights: &[Vec3], normal
 El agua se ve como dice `Look::water`, y las olas se mueven con `water.time`, que cambia el juego. Refleja el cielo y el sol, no lo
 que tiene alrededor. Conviene mandar sólo los triángulos que tienen agua.
 
+**Humo, fuego, polvo y vapor** son bolas suaves (`Puff`) que dejan ver lo de atrás. El juego las mueve en cada frame, las agranda y
+les saca transparencia hasta que no se ven:
+
+```rust
+use palamedes_render::{Color, Puff, Vec3};
+
+// Para `Scene::puffs`. `seconds` avanza con el juego: en pausa se queda quieto.
+fn smoke(chimney: Vec3, seconds: f32) -> impl Iterator<Item = Puff> {
+    (0..20_u8).map(move |index| {
+        let age = (seconds * 0.12 + f32::from(index) / 20.0).fract(); // de 0, cuando nace, a 1
+        Puff {
+            position: chimney + Vec3::new(age * 6.0, age * 14.0, 0.0),
+            size: 1.0 + age * 5.0, // de lado a lado, en metros
+            color: Color::rgb(110, 106, 102).with_alpha(((1.0 - age) * 200.0) as u8),
+            lit: 0.0, // con 1 es fuego: muestra su color de noche y resplandece
+            shape: f32::from(index) * 9.0 + seconds * 0.5, // cada una es distinta, y se revuelve
+        }
+    })
+}
+```
+
+El orden lo pone el motor. No dan sombra ni se pueden señalar. Un fuego ilumina alrededor si además tiene un `Lamp`. Cada una pinta otra
+vez los píxeles que cubre: unas decenas por columna alcanzan, y muchas grandes cerca del ojo son lo más caro de una escena.
+
 Un `Shape` sigue las reglas de los grupos: se arma una vez, y de nuevo sólo si cambia. `Scene::pick` no lo ve: para eso está el
 lugar del piso.
 
-`Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. Los modelos no tienen transparencias ni animaciones, y con
+`Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. Los modelos no tienen transparencias (un vidrio) ni animaciones, y con
 escena no se usa `lighting`.
 
 ## Teclado y mouse

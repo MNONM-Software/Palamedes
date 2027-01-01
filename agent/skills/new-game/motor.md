@@ -9,7 +9,7 @@ Al día con la **0.17.0**. Si el `CHANGELOG.md` del motor tiene una versión má
 | Animación | Cambiando de imagen. No hay animación por huesos |
 | Textos | Cualquier tipografía, con tildes y Ñ. Viene una pixelada |
 | Luces | Un lugar oscuro con luces de colores, relieve en las figuras, resplandor y esquinas oscuras. Las paredes no hacen sombra |
-| 3D | Modelos `.glb` con texturas, piezas planas hechas por el juego (calles con curvas, muros), un sol con sombras, sombra en los rincones, nubes, bruma, faroles, ventanas encendidas y clic sobre las cosas. Sin transparencias ni personajes animados. Los modelos hay que hacerlos, y eso lleva más que en 2D |
+| 3D | Modelos `.glb` con texturas, piezas planas hechas por el juego (calles con curvas, muros), un sol con sombras, sombra en los rincones, nubes, bruma, faroles, ventanas encendidas, humo, fuego y clic sobre las cosas. Sin vidrios transparentes ni personajes animados. Los modelos hay que hacerlos, y eso lleva más que en 2D |
 | Sonido | Efectos cortos en WAV |
 | Controles | Teclado y mouse, con sus botones |
 | Azar y partidas grabadas | Una partida se puede repetir exactamente igual |

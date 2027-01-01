@@ -2,6 +2,13 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.24.0 (01/01/2027)
+- `palamedes-render`: humo, fuego, polvo y vapor. `Scene::puffs` son bolas suaves (`Puff`) que dejan ver lo de atrás: el juego las
+  mueve, las agranda y las apaga. Toman la luz del sol y la bruma, no dan sombra, y con `lit` brillan solas. Sin ninguna, no cuestan
+  nada.
+
+**Cómo migrar:** una `Scene` necesita un campo más, `puffs: vec![]`. Un juego 2D no cambia.
+
 ## 0.23.0 (01/01/2027)
 - `palamedes-render`: terrenos con relieve y lagos, en las piezas que arma el juego:
   - `Shape::ground` mezcla hasta cuatro materiales (`Soil`) según lo que dice cada esquina (`GroundCorner`): pasto, tierra, roca,
