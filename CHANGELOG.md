@@ -2,6 +2,17 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.23.0 (01/01/2027)
+- `palamedes-render`: terrenos con relieve y lagos, en las piezas que arma el juego:
+  - `Shape::ground` mezcla hasta cuatro materiales (`Soil`) según lo que dice cada esquina (`GroundCorner`): pasto, tierra, roca,
+    arena. La luz cambia de a poco de una esquina a la otra.
+  - `Shape::water` es la superficie de un lago: olas, reflejo del cielo y del sol, y una orilla que deja ver el fondo. Cómo se ve
+    está en `Look::water`.
+- Un farol sobre una loma ya no ilumina lo que está abajo.
+
+**Cómo migrar:** `Look` tiene un campo más, `water`. Un juego que termina su `Look` con `..Look::default()` no cambia nada, y el que
+nombra todos los campos agrega `water: Water::default()`. Un juego 2D no cambia.
+
 ## 0.22.0 (01/01/2027)
 - `palamedes-platform`: música en bucle. `Music::from_ogg` lee de una a ocho capas en OGG Vorbis, que suenan juntas, y
   `Audio::play_music` dice qué tema suena y con qué volumen cada capa. Cambiar de tema o de volumen es gradual.

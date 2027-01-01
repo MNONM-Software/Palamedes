@@ -204,10 +204,14 @@ Se separa en tres casos:
 - **Lo pintado en una pieza (`Shape::paint`):** va después de todo lo sólido, en el orden de los grupos. Se compara con la
   profundidad un poco más cerca del ojo, así puede estar a la misma altura que el piso, y no la escribe. La transparencia de cada
   esquina viaja en el byte libre de la normal: un vértice pesa lo mismo. No entra en las sombras ni en los rincones.
+- **Terreno (`Shape::ground`):** sus esquinas pesan lo mismo que las otras y usan los bytes para otra cosa: cuatro materiales, cuánto
+  hay de cada uno, el tinte y hacia dónde miran. Cada píxel lee sólo los materiales que tiene. Cuenta como sólido: da sombra.
+- **Agua (`Shape::water`):** se dibuja al final y no da sombra. La profundidad que trae cada esquina decide cuánto se ve el fondo y
+  dónde termina la orilla.
 - **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
   la contiene. Se calcula en el procesador. Las piezas del juego no cuentan.
 - **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
-- **Límites:** sin transparencias salvo lo pintado, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
+- **Límites:** sin transparencias salvo lo pintado y el agua, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
   huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.
 - **Trampa de `wgpu` en web:** una textura con 6, 12 o 18 capas se toma por un cubo y se ve negra. El motor agrega una.
 

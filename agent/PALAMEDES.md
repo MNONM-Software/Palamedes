@@ -274,6 +274,34 @@ fn dust(shape: &mut Shape, dirt: MaterialId, road: [Vec3; 2], outside: [Vec3; 2]
 Lo pintado se ve en el orden en que se suma, y los grupos, en el orden de la escena. Toma luz y sombras, pero no da sombra, y no
 tapa nada: sirve para el piso y las paredes, no para un vidrio. Pintar mucha pantalla cuesta: lo que de lejos no se nota, se saca.
 
+Un terreno con relieve usa `ground`: mezcla hasta cuatro materiales según la parte que dice cada esquina. `water` es un lago: cada
+esquina dice su profundidad, y donde es 0 o menos no hay agua. El fondo va abajo, con `ground`:
+
+```rust
+use palamedes_render::{Color, GroundCorner, MaterialId, Shape, Soil, Vec3};
+
+// Una cuadrícula de `side` × `side` esquinas, del noroeste al sudeste. `heights` y `normals` tienen una por esquina.
+fn land(grass: MaterialId, sand: MaterialId, side: u32, heights: &[Vec3], normals: &[Vec3]) -> Shape {
+    let soils = [Soil { material: grass, size: 6.0 }, Soil { material: sand, size: 8.0 }]; // metros que cubre la imagen
+    let corners: Vec<_> = heights.iter().zip(normals).map(|(&position, &normal)| {
+        let beach = (1.0 - position.y).clamp(0.0, 1.0);
+        GroundCorner { position, normal, parts: [1.0 - beach, beach, 0.0, 0.0], tint: Color::WHITE }
+    }).collect();
+    let squares = (0..side - 1).flat_map(|z| (0..side - 1).map(move |x| z * side + x));
+    // Contra las agujas del reloj, vistos desde arriba.
+    let triangles = squares.flat_map(|at| [[at, at + side, at + side + 1], [at, at + side + 1, at + 1]]);
+    let mut shape = Shape::new();
+    shape.ground(&soils, &corners, triangles.clone());
+    // El agua está a la altura 0.
+    let lake: Vec<_> = heights.iter().map(|at| (Vec3::new(at.x, 0.0, at.z), -at.y)).collect();
+    shape.water(&lake, triangles);
+    shape
+}
+```
+
+El agua se ve como dice `Look::water`, y las olas se mueven con `water.time`, que cambia el juego. Refleja el cielo y el sol, no lo
+que tiene alrededor. Conviene mandar sólo los triángulos que tienen agua.
+
 Un `Shape` sigue las reglas de los grupos: se arma una vez, y de nuevo sólo si cambia. `Scene::pick` no lo ve: para eso está el
 lugar del piso.
 

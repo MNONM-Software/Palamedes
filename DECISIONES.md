@@ -5,6 +5,22 @@ funciona cada parte está en `docs/ARQUITECTURA.md`.
 
 ## 01/01/2027
 
+### Terreno con relieve y lagos (`0.23.0`): decidido por Claude, a revisar por MNONM
+MNONM pidió un terreno más realista para el city builder, con lagos, montañas y bosques, y aprobó las dos partes nuevas del motor.
+- **El juego arma el terreno, y el motor sólo lo dibuja** (`Shape::ground`). Las alturas, los cortes y qué va en cada lugar son
+  reglas del juego. **Descartado:** un terreno del motor con un mapa de alturas, que obliga a todos a la misma cuadrícula.
+- **Hasta cuatro materiales por esquina, y se mezclan por lo claro de cada imagen.** La piedra asoma entre el pasto, en lugar de
+  verse las dos a medias. **Descartado:** pintar capas con `Shape::paint`, que ilumina varias veces el mismo píxel.
+- **Las imágenes se apoyan desde arriba.** En una pared vertical se estiran. **Descartado:** proyectarlas desde los tres lados, que
+  lee el triple de imágenes. Una pared se hace con `Shape::polygon`.
+- **El agua refleja el cielo y el sol, y no lo que la rodea.** **Descartado:** dibujar la escena otra vez desde abajo, que casi
+  duplica el trabajo. Una ciudad se mira desde arriba, y ahí el reflejo de la orilla casi no se ve.
+- **La orilla usa la profundidad que manda el juego en cada esquina.** **Descartado:** leerla de la pantalla, que en WebGL2 choca
+  con los bordes suaves.
+- **Se revisa otra vez «sin transparencias»:** el agua deja ver el fondo. Como lo pintado, va después de lo sólido y no se ordena.
+  Dos lagos uno delante del otro no dan problemas, porque no se tapan en la pantalla.
+- **Las olas se mueven con un tiempo que pone el juego** (`Water::time`): en pausa se quedan quietas.
+
 ### Pintar encima de las piezas del juego (`0.21.0`): decidido por Claude, a revisar por MNONM
 MNONM pidió mejorar los caminos y el suelo del city builder. Faltaban líneas, manchas, y tierra que se pierda en el pasto.
 - **Se revisa el límite «sin transparencias» del 3D, sólo para lo que se pinta (`Shape::paint`).** Va pegado a algo sólido, así que no hay
