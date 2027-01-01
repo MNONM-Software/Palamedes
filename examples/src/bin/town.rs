@@ -165,6 +165,18 @@ fn path(stone: MaterialId) -> Shape {
     for piece in 0..PIECES {
         let corners = [at(piece, 13.0), at(piece, 16.0), at(piece + 1, 16.0), at(piece + 1, 13.0)];
         shape.polygon(stone, Color::WHITE, &corners);
+        // Earth around it, that gets lost in the grass.
+        let earth =
+            |(place, image), alpha| (place, image, Color::rgb(150, 120, 90).with_alpha(alpha));
+        for [near, far] in [[13.0, 11.0], [16.0, 18.5]] {
+            let corners = [(piece, near), (piece, far), (piece + 1, far), (piece + 1, near)];
+            let mut corners = corners
+                .map(|(piece, away)| earth(at(piece, away), if away == near { 210 } else { 0 }));
+            if far < near {
+                corners.reverse();
+            }
+            shape.paint(stone, &corners);
+        }
     }
     shape
 }

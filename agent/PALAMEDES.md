@@ -259,10 +259,25 @@ fn street(asphalt: MaterialId, cuts: &[[Vec3; 2]], cars: Vec<Instance>) -> Group
 }
 ```
 
+`shaded` es igual, con un color en cada esquina. `paint` pinta encima de lo sólido, a la misma altura, y deja ver lo de abajo:
+
+```rust
+use palamedes_render::{Color, MaterialId, Shape, Vec2, Vec3};
+
+// Tierra que se pierde en el pasto: entera en el camino, y nada en el borde de afuera.
+fn dust(shape: &mut Shape, dirt: MaterialId, road: [Vec3; 2], outside: [Vec3; 2]) {
+    let at = |corner: Vec3, opacity: u8| (corner, Vec2::new(corner.x, corner.z) / 4.0, Color { a: opacity, ..Color::WHITE });
+    shape.paint(dirt, &[at(road[0], 255), at(road[1], 255), at(outside[1], 0), at(outside[0], 0)]);
+}
+```
+
+Lo pintado se ve en el orden en que se suma, y los grupos, en el orden de la escena. Toma luz y sombras, pero no da sombra, y no
+tapa nada: sirve para el piso y las paredes, no para un vidrio. Pintar mucha pantalla cuesta: lo que de lejos no se nota, se saca.
+
 Un `Shape` sigue las reglas de los grupos: se arma una vez, y de nuevo sólo si cambia. `Scene::pick` no lo ve: para eso está el
 lugar del piso.
 
-`Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. No hay transparencias ni animaciones, y con
+`Camera3d::to_screen` ubica un cartel sobre algo. `Mouse::scrolled` es la ruedita. Los modelos no tienen transparencias ni animaciones, y con
 escena no se usa `lighting`.
 
 ## Teclado y mouse

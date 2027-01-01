@@ -56,6 +56,8 @@ struct GroupBuffers {
 #[derive(Clone, Debug, PartialEq)]
 struct ShapeBuffers {
     triangles: Triangles,
+    /// Indices of what is solid. What is painted over it comes after.
+    solid: u32,
     count: u32,
 }
 
@@ -112,8 +114,8 @@ pub(crate) struct MeshRenderer {
     /// With the pixels of each side.
     shadow: (wgpu::TextureView, u32),
     shadow_pipeline: wgpu::RenderPipeline,
-    /// With whether it is for smooth edges.
-    pipeline: (wgpu::RenderPipeline, bool),
+    /// For what is solid and for what is painted over it, with whether they are for smooth edges.
+    pipelines: ([wgpu::RenderPipeline; 2], bool),
     finish_pipeline: wgpu::RenderPipeline,
     targets: Option<Targets>,
     /// By the address of the group. The `Weak` keeps it from being used by another one.
@@ -318,7 +320,7 @@ impl MeshRenderer {
             view,
             view_group,
             surface_group: surface.group(device, &shadow.0, &lamp_target),
-            pipeline: (surface.pipeline(device, &before_layout, smooth), smooth),
+            pipelines: (surface.pipelines(device, &before_layout, smooth), smooth),
             surface,
             before_layout,
             nothing_before,
@@ -464,12 +466,14 @@ impl MeshRenderer {
                 )),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline.0);
+            pass.set_pipeline(&self.pipelines.0[0]);
             pass.set_bind_group(0, &self.view_group, &[]);
             pass.set_bind_group(1, &self.surface_group, &[]);
             let before = targets.corners.as_ref().map(|corners| &corners.soft.1);
             pass.set_bind_group(2, before.unwrap_or(&self.nothing_before), &[]);
             self.draw_chosen(&mut pass, scene, &seen, false);
+            pass.set_pipeline(&self.pipelines.0[1]);
+            self.draw_shapes(&mut pass, scene, &seen, false, |shape| shape.solid..shape.count);
         }
         if let Some([first, second]) = &targets.glow {
             let steps = [(&targets.finish, first), (&first.1, second), (&second.1, first)];
@@ -505,9 +509,9 @@ impl MeshRenderer {
             self.shadow = shadow_texture(&gpu.device, side);
             self.surface_group = self.surface.group(&gpu.device, &self.shadow.0, &self.lamp_target);
         }
-        if quality.smooth != self.pipeline.1 {
-            let new = self.surface.pipeline(&gpu.device, &self.before_layout, quality.smooth);
-            self.pipeline = (new, quality.smooth);
+        if quality.smooth != self.pipelines.1 {
+            let new = self.surface.pipelines(&gpu.device, &self.before_layout, quality.smooth);
+            self.pipelines = (new, quality.smooth);
         }
     }
 
@@ -535,8 +539,10 @@ impl MeshRenderer {
                 None
             } else {
                 let vertices = self.shape_bytes(shape)?;
-                let triangles = Triangles::new(&gpu.device, label, &vertices, &shape.indices);
-                Some(ShapeBuffers { triangles, count: shape.indices.len() as u32 })
+                let indices = [&shape.indices[..], &shape.painted].concat();
+                let triangles = Triangles::new(&gpu.device, label, &vertices, &indices);
+                let solid = shape.indices.len() as u32;
+                Some(ShapeBuffers { triangles, solid, count: indices.len() as u32 })
             };
             self.groups.insert(key, (Arc::downgrade(&group.0), GroupBuffers { copies, shape }));
         }
@@ -549,6 +555,7 @@ impl MeshRenderer {
             let (index, loaded) = (vertex.material.0, self.materials.len());
             let (material, layers) =
                 self.materials.get(index).ok_or(RenderError::UnknownMaterial { index, loaded })?;
+            let opacity = vertex.tint.a;
             let vertex = Vertex {
                 position: vertex.position,
                 normal: vertex.normal,
@@ -557,7 +564,7 @@ impl MeshRenderer {
                 tinted: false,
                 ..material.look
             };
-            add_vertex(&mut bytes, &vertex, *layers);
+            add_vertex(&mut bytes, &vertex, opacity, *layers);
         }
         Ok(bytes)
     }
@@ -595,12 +602,28 @@ impl MeshRenderer {
             pass.draw_indexed(indices.clone(), 0, 0..instances.len() as u32);
         }
         // They are mostly floors: at the end, what is over them is not painted twice.
+        self.draw_shapes(pass, scene, chosen, bare, |shape| 0..shape.solid);
+    }
+
+    /// A part of each shape.
+    fn draw_shapes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scene: &Scene,
+        chosen: &Chosen,
+        bare: bool,
+        part: impl Fn(&ShapeBuffers) -> Range<u32>,
+    ) {
         for &place in &chosen.shapes {
             let shape = self.buffers(scene, place).and_then(|buffers| buffers.shape.as_ref());
-            let Some(ShapeBuffers { triangles, count }) = shape else { continue };
-            triangles.set(pass, bare);
+            let Some(shape) = shape else { continue };
+            let indices = part(shape);
+            if indices.is_empty() {
+                continue;
+            }
+            shape.triangles.set(pass, bare);
             pass.set_vertex_buffer(1, self.itself.slice(..));
-            pass.draw_indexed(0..*count, 0, 0..1);
+            pass.draw_indexed(indices, 0, 0..1);
         }
     }
 
@@ -688,7 +711,7 @@ impl Packed {
             model.images.iter().map(|image| self.layer(image)).collect::<Result<Vec<_>, _>>()?;
         for vertex in &model.vertices {
             let own = vertex.images.map(|image| image.map_or(0, |image| layers[image]));
-            add_vertex(&mut self.vertices, vertex, own);
+            add_vertex(&mut self.vertices, vertex, 255, own);
         }
         let start = self.indices.len() as u32;
         // WebGL2 cannot add the first vertex by itself.
@@ -743,13 +766,15 @@ fn bare(vertices: &[u8], indices: &[u32]) -> (Vec<u8>, Vec<u32>) {
     (places, indices.iter().map(|index| own[*index as usize]).collect())
 }
 
-fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, [layer, relief, glow]: [u8; 3]) {
+/// `opacity` is only for what is painted.
+fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, opacity: u8, [layer, relief, glow]: [u8; 3]) {
     let floats = |bytes: &mut Vec<u8>, values: &[f32]| {
         bytes.extend(values.iter().flat_map(|value| value.to_ne_bytes()));
     };
     floats(bytes, &vertex.position.to_array());
     let normal = vertex.normal.to_array().map(|value| (value * 127.0).round() as i8 as u8);
-    bytes.extend(normal.into_iter().chain([0]));
+    // A signed byte, as the ones of the normal.
+    bytes.extend(normal.into_iter().chain([opacity / 2]));
     floats(bytes, &vertex.place.to_array());
     bytes.extend(vertex.color.into_iter().chain([u8::from(vertex.tinted) * 255]));
     bytes.extend([layer, vertex.gloss, vertex.metal, relief]);
@@ -1013,20 +1038,25 @@ impl Surface {
         })
     }
 
-    fn pipeline(
+    /// For what is solid, and for what is painted over it.
+    fn pipelines(
         &self,
         device: &wgpu::Device,
         before: &wgpu::BindGroupLayout,
         smooth: bool,
-    ) -> wgpu::RenderPipeline {
+    ) -> [wgpu::RenderPipeline; 2] {
         let [view, surface] = &self.layouts;
-        pipeline(
-            device,
-            &self.shader,
-            ("vertex", Some(("fragment", SCENE_FORMAT))),
-            &[Some(view), Some(surface), Some(before)],
-            Reads::Everything,
-            samples(smooth),
+        [("fragment", Reads::Everything), ("paint_fragment", Reads::Painted)].map(
+            |(fragment, reads)| {
+                pipeline(
+                    device,
+                    &self.shader,
+                    ("vertex", Some((fragment, SCENE_FORMAT))),
+                    &[Some(view), Some(surface), Some(before)],
+                    reads,
+                    samples(smooth),
+                )
+            },
         )
     }
 }
@@ -1038,6 +1068,8 @@ enum Reads {
     /// How far each place is, a bit moved.
     Places(wgpu::DepthBiasState),
     Everything,
+    /// The same, to paint over what is there without hiding anything.
+    Painted,
 }
 
 fn pipeline(
@@ -1058,11 +1090,18 @@ fn pipeline(
         0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4, 8 => Unorm8x4
     ];
     let each = wgpu::VertexStepMode::Vertex;
+    let is_painted = matches!(reads, Reads::Painted);
     let (buffers, bias) = match reads {
         Reads::Nothing => (vec![], None),
         Reads::Places(bias) => (vec![buffer(PLACE_BYTES, each, places), copies], Some(bias)),
         Reads::Everything => {
             (vec![buffer(VERTEX_BYTES, each, everything), copies], Some(Default::default()))
+        }
+        Reads::Painted => {
+            // A bit closer to the eye: it can be at the same height as what is below. Without a slope:
+            // from far away, that would be enough to go through a sidewalk.
+            let bias = wgpu::DepthBiasState { constant: -16, slope_scale: 0.0, clamp: 0.0 };
+            (vec![buffer(VERTEX_BYTES, each, everything), copies], Some(bias))
         }
     };
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1070,7 +1109,18 @@ fn pipeline(
         bind_group_layouts: layouts,
         ..Default::default()
     });
-    let targets = fragment.map(|(_, format)| [Some(format.into())]);
+    // The alpha of the scene says what shines, and what is painted does not change it.
+    let blend = is_painted.then_some(wgpu::BlendState {
+        color: wgpu::BlendState::ALPHA_BLENDING.color,
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+    });
+    let targets = fragment.map(|(_, format)| {
+        [Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })]
+    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("palamedes scene"),
         layout: Some(&layout),
@@ -1084,7 +1134,7 @@ fn pipeline(
         primitive: Default::default(),
         depth_stencil: bias.map(|bias| wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(!is_painted),
             depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: Default::default(),
             bias,
@@ -1230,7 +1280,7 @@ mod tests {
         };
         let mut bytes = Vec::new();
         for (x, normal) in [(1.0, Vec3::X), (2.0, Vec3::X), (1.0, Vec3::Y), (3.0, Vec3::Y)] {
-            add_vertex(&mut bytes, &corner(x, normal), [0; 3]);
+            add_vertex(&mut bytes, &corner(x, normal), 255, [0; 3]);
         }
         let (places, indices) = bare(&bytes, &[0, 1, 2, 2, 3, 0]);
         assert_eq!(indices, [0, 1, 0, 0, 2, 0]);

@@ -44,6 +44,7 @@ struct View {
 
 struct Corner {
     @location(0) position: vec3f,
+    // Its last number is how much is seen of what is painted.
     @location(1) normal: vec4f,
     @location(2) place: vec2f,
     // sRGB, and whether it takes the tint of the copy.
@@ -77,6 +78,7 @@ struct Surface {
     // Of the color, of the relief and of what shines. The layer 0 is white.
     @location(5) @interpolate(flat, either) layers: vec3u,
     @location(6) emission: vec3f,
+    @location(7) opacity: f32,
 }
 
 // Around the vertical.
@@ -130,6 +132,7 @@ fn vertex(in: Corner) -> Surface {
     out.shine = vec2f(in.surface.yz) / 255.0;
     out.layers = vec3u(in.surface.xw, u32(round(in.emission.a * 255.0)));
     out.emission = to_linear(in.emission.rgb) * in.copy_tint.a;
+    out.opacity = in.normal.w;
     return out;
 }
 
@@ -377,6 +380,23 @@ fn with_relief(in: Surface, normal: vec3f, wide: vec2f, high: vec2f) -> vec3f {
 @fragment
 fn fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let image = textureSample(images, image_sampler, in.place, in.layers.x).rgb;
+    return lit(in, image, front);
+}
+
+// Over what is there. Its alpha says how much is seen of it, and not what shines.
+@fragment
+fn paint_fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let image = textureSample(images, image_sampler, in.place, in.layers.x);
+    let seen = image.a * in.opacity;
+    // Most of a stain is nothing, and its light would be as much work as the rest.
+    if seen < 0.004 {
+        return vec4f(0.0);
+    }
+    return vec4f(lit(in, image.rgb, front).rgb, seen);
+}
+
+// The color of a surface with all its light, and how much it shines by itself.
+fn lit(in: Surface, image: vec3f, front: bool) -> vec4f {
     let wide = dpdx(in.place);
     let high = dpdy(in.place);
     let own = image * in.color;

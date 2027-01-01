@@ -28,6 +28,8 @@ pub struct Shape {
     pub(crate) vertices: Vec<ShapeVertex>,
     /// Three for each triangle.
     pub(crate) indices: Vec<u32>,
+    /// The same, for what is painted over the rest.
+    pub(crate) painted: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,34 +89,58 @@ impl Shape {
     ///
     /// With fewer than three corners, or without surface, nothing is added.
     pub fn polygon(&mut self, material: MaterialId, tint: Color, corners: &[(Vec3, Vec2)]) {
-        let Some(&(origin, _)) = corners.first() else { return };
+        let corners = corners.iter().map(|&(position, place)| (position, place, tint));
+        self.shaded(material, &corners.collect::<Vec<_>>());
+    }
+
+    /// The same, with a tint for each corner. Between them it changes little by little.
+    pub fn shaded(&mut self, material: MaterialId, corners: &[(Vec3, Vec2, Color)]) {
+        let own = self.add(material, corners);
+        self.indices.extend(own);
+    }
+
+    /// A piece that is painted over what is below: a line of a street, a stain, or a path whose border
+    /// gets lost in the grass. It lets see what is under it as much as the alpha of its image and of
+    /// its tints say, and it can be at the same height.
+    ///
+    /// They are painted after everything else, in the order in which they were added. They take light
+    /// and shadow, but they do not give it, and they do not hide each other. The transparent pixels of
+    /// the image also need its color: from far away they are mixed with the ones beside them.
+    pub fn paint(&mut self, material: MaterialId, corners: &[(Vec3, Vec2, Color)]) {
+        let own = self.add(material, corners);
+        self.painted.extend(own);
+    }
+
+    /// The indices of a piece, once it has its vertices.
+    fn add(
+        &mut self,
+        material: MaterialId,
+        corners: &[(Vec3, Vec2, Color)],
+    ) -> impl Iterator<Item = u32> + use<> {
+        let origin = corners.first().map_or(Vec3::ZERO, |corner| corner.0);
         let normal: Vec3 = corners
             .windows(2)
             .map(|pair| (pair[0].0 - origin).cross(pair[1].0 - origin))
             .sum::<Vec3>()
             .normalize_or_zero();
-        if normal == Vec3::ZERO {
-            return;
-        }
+        let corners = if normal == Vec3::ZERO { &[] } else { corners };
         let first = self.vertices.len() as u32;
-        self.vertices.extend(corners.iter().map(|&(position, place)| ShapeVertex {
+        self.vertices.extend(corners.iter().map(|&(position, place, tint)| ShapeVertex {
             material,
             position,
             normal,
             place,
             tint,
         }));
-        for next in 2..corners.len() as u32 {
-            self.indices.extend([first, first + next - 1, first + next]);
-        }
+        (2..corners.len() as u32).flat_map(move |next| [first, first + next - 1, first + next])
     }
 
     pub fn triangles(&self) -> usize {
-        self.indices.len() / 3
+        (self.indices.len() + self.painted.len()) / 3
     }
 
     pub fn is_empty(&self) -> bool {
-        self.indices.is_empty()
+        self.triangles() == 0
     }
 }
 

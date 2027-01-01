@@ -201,10 +201,13 @@ Se separa en tres casos:
 - **Piezas del juego:** un grupo también puede llevar un `Shape`, con caras planas de cualquier forma sin esquinas hacia adentro.
   Se mandan una sola vez, en una orden por grupo, y no tienen versión simple. Sus materiales se cargan al empezar, con
   `Textures::add_material`.
+- **Lo pintado en una pieza (`Shape::paint`):** va después de todo lo sólido, en el orden de los grupos. Se compara con la
+  profundidad un poco más cerca del ojo, así puede estar a la misma altura que el piso, y no la escribe. La transparencia de cada
+  esquina viaja en el byte libre de la normal: un vértice pesa lo mismo. No entra en las sombras ni en los rincones.
 - **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
   la contiene. Se calcula en el procesador. Las piezas del juego no cuentan.
 - **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
-- **Límites:** sin transparencias, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
+- **Límites:** sin transparencias salvo lo pintado, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
   huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.
 - **Trampa de `wgpu` en web:** una textura con 6, 12 o 18 capas se toma por un cubo y se ve negra. El motor agrega una.
 

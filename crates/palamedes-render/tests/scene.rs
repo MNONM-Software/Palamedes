@@ -350,6 +350,47 @@ fn a_shape_made_by_the_game_is_drawn_as_a_model() {
 }
 
 #[test]
+fn what_is_painted_lets_see_what_is_below() {
+    // The right half of the image is transparent.
+    let pixels =
+        (0..64 * 64).flat_map(|index| [255, 255, 255, if index % 64 < 32 { 255 } else { 0 }]);
+    let image = Image { size: Size { width: 64, height: 64 }, pixels: pixels.collect() };
+    let mut materials =
+        Material::from_glb(&glb(&[("line", 1.0, [1.0; 3])], Some(&image.to_png().expect("png"))))
+            .expect("materials");
+    let mut textures = Textures::new();
+    let plain = textures.add_material(Material::plain(WHITE));
+    let line = textures.add_material(materials.remove("line").expect("line"));
+    // 60 meters of black floor, and something painted at its same height.
+    let draw = |material: MaterialId, tints: [Color; 2], high: Option<f32>| {
+        let mut shape = Shape::new();
+        square(&mut shape, plain, BLACK, [0.0, 0.0], 30.0);
+        let corners = [[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]].map(|[x, z]| {
+            let tint = tints[usize::from(x > 0.0)];
+            (Vec3::new(x * 20.0, 0.0, z * 20.0), Vec2::new((x + 1.0) / 2.0, z), tint)
+        });
+        shape.paint(material, &corners);
+        if let Some(high) = high {
+            square(&mut shape, plain, Color::rgb(255, 0, 0), [0.0, high], 4.0);
+        }
+        let mut frame = above(vec![Group::with_shape(vec![], shape)]);
+        let own = scene(&mut frame);
+        own.sun = Sun { intensity: 0.0, ambient: WHITE, ground: WHITE, ..own.sun };
+        let image = capture(&textures, &frame).expect("capture");
+        [at(&image, 30, 30), at(&image, 40, 30), at(&image, 50, 30)]
+    };
+    let [left, _, right] = draw(line, [WHITE; 2], None);
+    assert!(left[0] > 200 && right[0] < 20, "{left:?} {right:?}");
+    // From nothing to everything, and half of the light in the middle.
+    let [left, middle, right] = draw(plain, [WHITE.with_alpha(0), WHITE], None);
+    assert!(left[0] < middle[0] && middle[0] < right[0], "{left:?} {middle:?} {right:?}");
+    assert!(close(draw(plain, [WHITE.with_alpha(0); 2], None)[1], [0; 3]));
+    // It is added before, but what is higher hides it.
+    let [_, middle, right] = draw(plain, [WHITE; 2], Some(1.0));
+    assert!(middle[0] > 150 && middle[1] < 20 && right[1] > 200, "{middle:?} {right:?}");
+}
+
+#[test]
 fn a_group_can_have_copies_and_a_shape() {
     let (mut textures, copies, _) = floor_and("tint_wall");
     let blue = textures.add_material(Material::plain(Color::rgb(0, 0, 200)));
