@@ -3,6 +3,21 @@
 Cambios de arquitectura del motor, con fecha, motivo y alternativa descartada. El detalle de cómo
 funciona cada parte está en `docs/ARQUITECTURA.md`.
 
+## 01/01/2027
+
+### Pintar encima de las piezas del juego (`0.21.0`): decidido por Claude, a revisar por MNONM
+MNONM pidió mejorar los caminos y el suelo del city builder. Faltaban líneas, manchas, y tierra que se pierda en el pasto.
+- **Se revisa el límite «sin transparencias» del 3D, sólo para lo que se pinta (`Shape::paint`).** Va pegado a algo sólido, así que no hay
+  que ordenarlo por distancia, que es lo caro y lo difícil de las transparencias. Un vidrio o el humo siguen sin estar.
+- **El orden lo pone el juego:** el de los grupos y, adentro de uno, el de llegada.
+- **A la misma altura que el piso, sin que parpadee.** La placa lo cuenta un poco más cerca del ojo. **Descartado:** que cada juego
+  lo levante unos centímetros, que de lejos parpadea y de cerca se ve flotar.
+- **Un color por esquina** (`Shape::shaded` y `paint`), y su transparencia viaja en un byte libre: un vértice pesa lo mismo.
+- **Descartado:** proyectar calcomanías sobre la escena. Sirve para cualquier superficie, pero lee la profundidad en otro paso, y en
+  WebGL2 eso choca con los bordes suaves.
+- **Costo medido:** lo pintado se ilumina de nuevo, píxel por píxel. En una ciudad de 7.073 habitantes, a 1920×1080 en una RTX 3070,
+  la placa trabaja cerca de 1 ms más por frame, contando también el pasto nuevo. Conviene no sumar de lejos lo que no se nota.
+
 ## 31/12/2026
 
 ### Modelos con relieve, manchas e imágenes que brillan (`0.20.0`): decidido por Claude, a revisar por MNONM

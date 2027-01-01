@@ -2,6 +2,14 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## 0.21.0 (01/01/2027)
+- `palamedes-render`: las piezas que arma el juego se pueden pintar y teñir:
+  - `Shape::paint` pinta encima de lo que ya está: líneas de una calle, manchas, tierra que se pierde en el pasto. Deja ver lo de
+    abajo según la transparencia de la imagen y la del color de cada esquina, y toma la luz y las sombras.
+  - `Shape::shaded` es una cara sólida con un color en cada esquina, para que un piso grande no se vea todo igual.
+
+**Cómo migrar:** no hay que cambiar nada. `Shape::polygon` sigue igual, y un juego 2D no cambia.
+
 ## 0.20.0 (31/12/2026)
 - `palamedes-render`: los modelos muestran más de lo que trae su `.glb`:
   - El relieve (`normalTexture`): un ladrillo o una teja cambian la luz, sin sumar triángulos.
