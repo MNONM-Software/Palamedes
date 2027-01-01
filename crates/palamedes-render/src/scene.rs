@@ -21,6 +21,8 @@ pub struct Scene {
     pub moving: Vec<Instance>,
     /// Small lights near the floor. There can be thousands: they do not give shadow.
     pub lamps: Vec<Lamp>,
+    /// Smoke, fire, dust or steam, made of soft balls. They are sent in every frame.
+    pub puffs: Vec<Puff>,
     /// In meters. What is far fades into `Frame::clear_color`, and from here on it is not drawn.
     pub view_distance: f32,
     pub look: Look,
@@ -124,6 +126,27 @@ pub struct Lamp {
     pub walls: Option<[f32; 4]>,
     /// How its walls are turned, in radians, as [`Instance::turn`].
     pub turn: f32,
+}
+
+/// A soft ball that lets see what is behind it. Many of them, one over the other, are a smoke: the game moves
+/// them, makes them grow, and takes their alpha away.
+///
+/// They have light, but they do not give shadow, and a ray goes through them. Each one paints again all the
+/// pixels that it covers: many large ones near the eye are the most expensive thing of a scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puff {
+    /// Of its middle.
+    pub position: Vec3,
+    /// From one side to the other, in meters.
+    pub size: f32,
+    /// Its alpha is how much it hides in the middle. Towards the border it is always less.
+    pub color: Color,
+    /// How much it shines by itself, from 0 to 1. With 1 it is fire, that shows its own color at night. From
+    /// a half on, it also spills around as [`Look::glow`] says.
+    pub lit: f32,
+    /// Which form it has. Two numbers that are far from each other give two different ones, and if it
+    /// changes little by little, it boils. Below some thousands.
+    pub shape: f32,
 }
 
 impl Default for Water {
@@ -504,6 +527,7 @@ mod tests {
             // Closer, but it cannot be selected.
             moving: vec![Instance::new(model(0), Vec3::new(0.0, 0.0, 10.0))],
             lamps: vec![],
+            puffs: vec![],
             view_distance: 100.0,
             look: Look::default(),
             quality: Default::default(),

@@ -19,6 +19,7 @@ mod meshes;
 mod model;
 #[cfg(feature = "overlay")]
 mod overlay;
+mod puffs;
 mod renderer;
 mod scene;
 mod shape;
@@ -39,8 +40,8 @@ pub use model::{Model, ModelId};
 #[cfg(feature = "overlay")]
 pub use overlay::Overlay;
 pub use scene::{
-    Camera3d, Clouds, Corners, Group, Haze, Hit, Instance, Lamp, Look, Quality, Ray, Scene, Sun,
-    Water,
+    Camera3d, Clouds, Corners, Group, Haze, Hit, Instance, Lamp, Look, Puff, Quality, Ray, Scene,
+    Sun, Water,
 };
 pub use shape::{GroundCorner, Material, MaterialId, Shape, Soil};
 pub use window::{WindowRenderer, WindowTarget};

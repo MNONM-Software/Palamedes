@@ -1,4 +1,4 @@
-//! A few houses in 3D, with a path made by code, a sun, shadows and a sprite on top.
+//! A few houses in 3D, with a path made by code, a bonfire, a sun, shadows and a sprite on top.
 //!
 //! - PC: `cargo run --release -p examples --bin town`
 //! - Web, from `examples/`: `trunk serve town.html --release`
@@ -15,8 +15,8 @@ use palamedes_core::Random;
 use palamedes_platform::{FrameInfo, PlatformError, WindowConfig, run};
 use palamedes_render::{
     Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Look,
-    Material, MaterialId, Model, Quality, RenderError, Scene, Shape, Sprite, Sun, Textures, Vec2,
-    Vec3,
+    Material, MaterialId, Model, Puff, Quality, RenderError, Scene, Shape, Sprite, Sun, Textures,
+    Vec2, Vec3,
 };
 
 const PAINTS: [Color; 4] = [
@@ -66,6 +66,7 @@ fn main() -> Result<(), PlatformError> {
                 walls: None,
                 turn: 0.0,
             }],
+            puffs: bonfire(Vec3::new(0.0, 0.0, 8.0)).collect(),
             view_distance: 1500.0,
             look: Look {
                 corners: Some(Corners { strength: 1.0, reach: 3.0 }),
@@ -151,6 +152,35 @@ fn town(textures: &mut Textures, houses: u32) -> Result<Vec<Group>, RenderError>
     }
     groups.push(Group::with_shape(vec![], path(stone)));
     Ok(groups)
+}
+
+/// Flames, and the smoke that goes up from them. A game would move each one a bit in every frame.
+fn bonfire(place: Vec3) -> impl Iterator<Item = Puff> {
+    const FLAMES: u8 = 9;
+    const SMOKE: u8 = 14;
+    let flames = (0..FLAMES).map(move |index| {
+        let part = f32::from(index) / f32::from(FLAMES);
+        let (side, front) = (f32::from(index) * 2.4).sin_cos();
+        let away = Vec3::new(side, 0.0, front) * (1.0 - part) * 0.7;
+        Puff {
+            position: place + away + Vec3::Y * (0.5 + part * 2.2),
+            size: 2.0 - part * 1.1,
+            color: Color::rgb(255, 190 - index * 12, 70 - index * 6),
+            lit: 1.0,
+            shape: f32::from(index) * 9.0,
+        }
+    });
+    let smoke = (0..SMOKE).map(move |index| {
+        let part = f32::from(index) / f32::from(SMOKE);
+        Puff {
+            position: place + Vec3::new(part * part * 5.0, 2.8 + part * 10.0, 0.0),
+            size: 1.4 + part * 4.0,
+            color: Color::rgb(96, 92, 90).with_alpha((150.0 * (1.0 - part)) as u8),
+            lit: 0.0,
+            shape: f32::from(index) * 9.0,
+        }
+    });
+    flames.chain(smoke)
 }
 
 /// A ring around the houses of the middle, in short straight pieces.

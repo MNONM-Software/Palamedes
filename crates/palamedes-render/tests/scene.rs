@@ -4,8 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use palamedes_render::{
     Camera, Camera3d, Clouds, Color, Corners, Frame, GroundCorner, Group, Haze, Image, Instance,
-    Lamp, Light, Lighting, Look, Material, MaterialId, Model, Quality, RenderError, Scene, Shape,
-    Size, Soil, Sprite, Sun, Textures, Vec2, Vec3, Water,
+    Lamp, Light, Lighting, Look, Material, MaterialId, Model, Puff, Quality, RenderError, Scene,
+    Shape, Size, Soil, Sprite, Sun, Textures, Vec2, Vec3, Water,
 };
 
 const SIZE: Size = Size { width: 80, height: 60 };
@@ -130,6 +130,7 @@ fn above(groups: Vec<Group>) -> Frame {
         groups,
         moving: vec![],
         lamps: vec![],
+        puffs: vec![],
         view_distance: 1000.0,
         look: Look::default(),
         quality: Quality::default(),
@@ -697,6 +698,72 @@ fn what_shines_can_be_turned_off_and_spills_around() {
     let plain = capture(&textures, &frame).expect("capture");
     scene(&mut frame).look.glow = 0.0;
     assert_eq!(capture(&textures, &frame).expect("capture"), plain);
+}
+
+#[test]
+fn a_puff_lets_see_what_is_behind_and_hides_behind_what_is_solid() {
+    let (textures, floor, roof) = floor_and("roof");
+    let mut frame = above(vec![floor.clone()]);
+    scene(&mut frame).sun.ambient = WHITE;
+    let clear = capture(&textures, &frame).expect("capture");
+    let red = Color::rgb(255, 0, 0);
+    let puff =
+        |high, color| Puff { position: Vec3::Y * high, size: 30.0, color, lit: 0.0, shape: 3.0 };
+    let mut with = |groups: Vec<Group>, puffs: Vec<Puff>| {
+        scene(&mut frame).groups = groups;
+        scene(&mut frame).puffs = puffs;
+        capture(&textures, &frame).expect("capture")
+    };
+    let green = |image: &Image| at(image, 40, 30)[1];
+    let thick = with(vec![floor.clone()], vec![puff(5.0, red)]);
+    let thin = with(vec![floor.clone()], vec![puff(5.0, red.with_alpha(100))]);
+    assert!(green(&thick) < 90, "{}", green(&thick));
+    assert!(green(&thick) + 30 < green(&thin) && green(&thin) + 15 < green(&clear));
+    // Its border is soft, and its corners are nothing.
+    assert_eq!(at(&thick, 29, 19), at(&clear, 29, 19));
+    // Something solid over it.
+    let high = Group::new(vec![Instance::new(roof, Vec3::Y * 30.0)]);
+    let covered = with(vec![floor.clone(), high], vec![puff(5.0, red)]);
+    assert!(close(at(&covered, 40, 30), at(&clear, 40, 30)), "{:?}", at(&covered, 40, 30));
+    // The highest one is seen, no matter which one came first.
+    let blue = Color::rgb(0, 0, 255);
+    let first = with(vec![floor.clone()], vec![puff(5.0, red), puff(9.0, blue)]);
+    assert_eq!(with(vec![floor], vec![puff(9.0, blue), puff(5.0, red)]), first);
+    let [r, _, b] = at(&first, 40, 30);
+    assert!(b > r + 40, "{r} {b}");
+}
+
+#[test]
+fn fire_shines_at_night_and_smoke_covers_it() {
+    let (textures, floor, _) = floor_and("other");
+    let mut frame = at_night(vec![floor]);
+    let fire = Puff {
+        position: Vec3::Y * 2.0,
+        size: 24.0,
+        color: Color::rgb(255, 120, 30),
+        lit: 1.0,
+        shape: 0.0,
+    };
+    let smoke = Puff { position: Vec3::Y * 12.0, size: 40.0, lit: 0.0, ..fire };
+    let mut with = |puffs: Vec<Puff>, glow| {
+        scene(&mut frame).puffs = puffs;
+        scene(&mut frame).look.glow = glow;
+        capture(&textures, &frame).expect("capture")
+    };
+    assert_eq!(at(&with(vec![smoke], 1.0), 40, 30), [0; 3]);
+    let plain = with(vec![fire], 0.0);
+    let [r, g, b] = at(&plain, 40, 30);
+    assert!(r > 180 && g < r && b < g, "{r} {g} {b}");
+    // Out of it there is nothing, until it spills.
+    let places = || (0..SIZE.height).flat_map(|y| (0..SIZE.width).map(move |x| (x, y)));
+    let out: Vec<_> = places().filter(|&(x, y)| at(&plain, x, y) == [0; 3]).collect();
+    let spilled =
+        |image: &Image| -> u32 { out.iter().map(|&(x, y)| u32::from(at(image, x, y)[0])).sum() };
+    let glowing = spilled(&with(vec![fire], 1.0));
+    assert!(glowing > 500, "{glowing}");
+    let covered = with(vec![fire, smoke], 1.0);
+    assert!(spilled(&covered) < glowing / 2, "{} {glowing}", spilled(&covered));
+    assert!(at(&covered, 40, 30)[0] + 40 < r, "{:?}", at(&covered, 40, 30));
 }
 
 #[test]

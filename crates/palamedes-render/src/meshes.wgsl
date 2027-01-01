@@ -616,6 +616,89 @@ fn water_fragment(in: Surface) -> @location(0) vec4f {
     return vec4f(through_air(color, in.world, looking, away, 0.0), cover * smoothstep(0.0, 0.08, depth));
 }
 
+// A soft ball that looks at the eye.
+struct Puff {
+    @builtin(position) position: vec4f,
+    @location(0) world: vec3f,
+    // From -1 to 1, to the right and up.
+    @location(1) side: vec2f,
+    @location(2) @interpolate(flat, either) color: vec4f,
+    // How much it shines, and which form it has.
+    @location(3) @interpolate(flat, either) own: vec2f,
+}
+
+@vertex
+fn puff_vertex(
+    @builtin(vertex_index) index: u32,
+    @location(0) place: vec4f,
+    @location(1) color: vec4f,
+    @location(2) own: vec2f,
+) -> Puff {
+    var out: Puff;
+    let half = place.w / 2.0;
+    out.side = vec2f(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
+    let right = normalize(view.right.xyz);
+    let up = normalize(view.up.xyz);
+    out.world = place.xyz + (right * out.side.x + up * out.side.y) * half;
+    out.position = view.view_projection * vec4f(out.world, 1.0);
+    // It is as far as its front, and not as its middle: otherwise a roof cuts it with a line.
+    let depth = dot(place.xyz - view.eye.xyz, view.forward.xyz);
+    let front = place.xyz - view.forward.xyz * min(half * 0.7, depth * 0.5);
+    let near = view.view_projection * vec4f(front, 1.0);
+    out.position.z = near.z / max(near.w, 0.0001) * out.position.w;
+    // The ones that the eye goes through do not cover the whole screen at once.
+    let seen = color.a * smoothstep(0.5, 1.5, depth / place.w);
+    out.color = vec4f(to_linear(color.rgb), seen);
+    out.own = own;
+    return out;
+}
+
+// Its color is already multiplied by how much of it is seen.
+@fragment
+fn puff_fragment(in: Puff) -> @location(0) vec4f {
+    let square = dot(in.side, in.side);
+    if square >= 1.0 {
+        return vec4f(0.0);
+    }
+    let form = in.own.y;
+    let large = noise(in.side * 1.5 + vec2f(form * 0.37 + 11.0, 40.0 - form));
+    let small = noise(in.side * 3.6 + vec2f(23.0 - form * 0.61, 70.0 - form * 1.7));
+    let lump = large * 0.62 + small * 0.38;
+    // The border is where it is thin, and the lumps eat it.
+    let seen = in.color.a * smoothstep(0.0, 0.65, 1.0 - square - lump * 0.6);
+    if seen < 0.004 {
+        return vec4f(0.0);
+    }
+    let to_eye = view.eye.xyz - in.world;
+    let away = length(to_eye);
+    let looking = to_eye / away;
+    // As a ball with lumps.
+    let out = in.side * (0.7 + 0.6 * lump);
+    let normal = normalize(normalize(view.right.xyz) * out.x + normalize(view.up.xyz) * out.y
+        - view.forward.xyz * sqrt(1.0 - square * 0.9));
+    // The light also goes through it: what looks to the other side is not black.
+    let facing = 0.5 + 0.5 * dot(normal, view.sun.xyz);
+    let sun = view.sun_light.rgb * facing * open_to_sun(in.world) * below_clouds(in.world);
+    let shade = 0.75 + 0.25 * lump;
+    let lit = finished(in.color.rgb * (sun + around(normal)) * shade);
+    let color = through_air(mix(lit, in.color.rgb, in.own.x), in.world, looking, away, in.own.x);
+    // Fire adds its light to what is behind, more than it hides it.
+    return vec4f(color * seen, seen * (1.0 - in.own.x * 0.5));
+}
+
+// The same as `sunlit`, with only one place: for what has no edges.
+fn open_to_sun(world: vec3f) -> f32 {
+    if view.sun.w <= 0.0 {
+        return 1.0;
+    }
+    let place = view.shadow * vec4f(world, 1.0);
+    if max(abs(place.x), abs(place.y)) >= 0.98 {
+        return 1.0;
+    }
+    let point = vec2f(place.x + 1.0, 1.0 - place.y) / 2.0;
+    return textureSampleCompareLevel(shadows, shadow_sampler, point, place.z);
+}
+
 // One triangle that covers the whole screen.
 @vertex
 fn finish_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {

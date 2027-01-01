@@ -5,7 +5,7 @@
 //! three more before the scene, with half of the pixels: where each surface is and where it looks,
 //! how open to the sky it is, and the same without noise. The lamps are drawn before, from above, to
 //! a small square around what the camera looks at. With `Look::glow`, what shines is taken after the
-//! scene to a small image, and spread.
+//! scene to a small image, and spread. `puffs` are drawn at the end of the scene.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 use crate::gpu::{Gpu, clear_value, extent, layer_count, texture_entry};
 use crate::model::Vertex;
 use crate::model::{to_linear, to_srgb};
+use crate::puffs::{self, PUFF_BYTES, Run};
 use crate::scene::GroupData;
 use crate::shape::GroundVertex;
 use crate::visible::{Chooser, Chosen, Draw, INSTANCE_BYTES, Mesh, Sight, add_instance};
@@ -123,11 +124,12 @@ pub(crate) struct MeshRenderer {
     lamp_pipeline: wgpu::RenderPipeline,
     lamps: wgpu::Buffer,
     lamp_target: wgpu::TextureView,
+    puffs: wgpu::Buffer,
     /// With the pixels of each side.
     shadow: (wgpu::TextureView, u32),
     shadow_pipeline: wgpu::RenderPipeline,
-    /// For each part of a shape, with whether they are for smooth edges.
-    pipelines: ([wgpu::RenderPipeline; 4], bool),
+    /// Whether they are for smooth edges is at the end.
+    pipelines: (Pipelines, bool),
     finish_pipeline: wgpu::RenderPipeline,
     targets: Option<Targets>,
     /// By the address of the group. The `Weak` keeps it from being used by another one.
@@ -139,6 +141,14 @@ pub(crate) struct MeshRenderer {
     chooser: Chooser,
     /// The copies that were put together for this frame.
     joined: wgpu::Buffer,
+}
+
+/// What draws the scene.
+struct Pipelines {
+    /// For each part of a shape.
+    parts: [wgpu::RenderPipeline; 4],
+    /// Without shine and with it.
+    puffs: [wgpu::RenderPipeline; 2],
 }
 
 /// What a surface of the scene reads. It is kept to put it together again with other shadows.
@@ -343,6 +353,7 @@ impl MeshRenderer {
             lamp_pipeline,
             lamps: instance_buffer(device, 64 * LAMP_BYTES),
             lamp_target,
+            puffs: instance_buffer(device, 64 * PUFF_BYTES as u64),
             shadow,
             shadow_pipeline,
             finish_pipeline,
@@ -396,6 +407,13 @@ impl MeshRenderer {
             self.joined = instance_buffer(&gpu.device, (bytes.len() as u64).next_power_of_two());
         }
         gpu.queue.write_buffer(&self.joined, 0, bytes);
+        let (bytes, puffs) = puffs::choose(scene, &sight);
+        if bytes.len() as u64 > self.puffs.size() {
+            self.puffs = instance_buffer(&gpu.device, (bytes.len() as u64).next_power_of_two());
+        }
+        if !bytes.is_empty() {
+            gpu.queue.write_buffer(&self.puffs, 0, &bytes);
+        }
 
         let targets = match self.targets.take() {
             Some(targets)
@@ -479,15 +497,22 @@ impl MeshRenderer {
                 )),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipelines.0[PIECES]);
+            pass.set_pipeline(&self.pipelines.0.parts[PIECES]);
             pass.set_bind_group(0, &self.view_group, &[]);
             pass.set_bind_group(1, &self.surface_group, &[]);
             let before = targets.corners.as_ref().map(|corners| &corners.soft.1);
             pass.set_bind_group(2, before.unwrap_or(&self.nothing_before), &[]);
             self.draw_chosen(&mut pass, scene, &seen, false);
             for part in [GROUND, PAINTED, WATER] {
-                pass.set_pipeline(&self.pipelines.0[part]);
+                pass.set_pipeline(&self.pipelines.0.parts[part]);
                 self.draw_shapes(&mut pass, scene, &seen, false, |shape| shape.part(part));
+            }
+            for Run { is_shining, puffs } in puffs {
+                pass.set_pipeline(&self.pipelines.0.puffs[usize::from(is_shining)]);
+                // As with the copies, WebGL2 cannot start from an instance.
+                let [start, end] = [puffs.start, puffs.end].map(|at| (at * PUFF_BYTES) as u64);
+                pass.set_vertex_buffer(0, self.puffs.slice(start..end));
+                pass.draw(0..4, 0..puffs.len() as u32);
             }
         }
         if let Some([first, second]) = &targets.glow {
@@ -1107,15 +1132,16 @@ impl Surface {
         })
     }
 
-    /// For each part of a shape. The models are as its pieces.
     fn pipelines(
         &self,
         device: &wgpu::Device,
         before: &wgpu::BindGroupLayout,
         smooth: bool,
-    ) -> [wgpu::RenderPipeline; 4] {
+    ) -> Pipelines {
         let [view, surface] = &self.layouts;
-        [
+        let layouts = [Some(view), Some(surface), Some(before)];
+        // The models are as the pieces.
+        let parts = [
             ("vertex", "fragment", Reads::Everything),
             ("ground_vertex", "ground_fragment", Reads::Ground),
             ("vertex", "paint_fragment", Reads::Painted),
@@ -1126,11 +1152,20 @@ impl Surface {
                 device,
                 &self.shader,
                 (vertex, Some((fragment, SCENE_FORMAT))),
-                &[Some(view), Some(surface), Some(before)],
+                &layouts,
                 reads,
                 samples(smooth),
             )
-        })
+        });
+        let puffs = puffs::pipelines(
+            device,
+            &self.shader,
+            &layouts,
+            SCENE_FORMAT,
+            DEPTH_FORMAT,
+            samples(smooth),
+        );
+        Pipelines { parts, puffs }
     }
 }
 
@@ -1390,6 +1425,7 @@ mod tests {
             groups: vec![],
             moving: vec![],
             lamps: vec![],
+            puffs: vec![],
             view_distance: 500.0,
             look: Default::default(),
             quality: Default::default(),

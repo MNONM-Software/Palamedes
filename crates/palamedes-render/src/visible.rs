@@ -70,7 +70,7 @@ impl Sight {
         Self { casts, ..Self::of_eye(shadow, scene) }
     }
 
-    fn sees(&self, center: Vec3, radius: f32) -> bool {
+    pub fn sees(&self, center: Vec3, radius: f32) -> bool {
         is_inside(&self.sides, center, radius)
             && self.casts.as_ref().is_none_or(|casts| casts.reach(center, radius))
     }
@@ -231,6 +231,7 @@ mod tests {
             groups,
             moving: vec![],
             lamps: vec![],
+            puffs: vec![],
             view_distance: 1000.0,
             look: Default::default(),
             quality: Default::default(),
