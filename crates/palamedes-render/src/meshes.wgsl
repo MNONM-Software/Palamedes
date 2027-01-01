@@ -48,13 +48,14 @@ struct Corner {
     @location(2) place: vec2f,
     // sRGB, and whether it takes the tint of the copy.
     @location(3) color: vec4f,
-    // Layer, gloss and metal.
+    // Layer, gloss, metal and the layer of the relief.
     @location(4) surface: vec4u,
     // Of the copy: where it is and how much it is turned.
     @location(5) copy_place: vec4f,
     @location(6) copy_scale: f32,
     // With how much it shines.
     @location(7) copy_tint: vec4f,
+    // Its last number is the layer of what shines.
     @location(8) emission: vec4f,
 }
 
@@ -73,7 +74,8 @@ struct Surface {
     @location(3) color: vec3f,
     // Gloss and metal.
     @location(4) shine: vec2f,
-    @location(5) @interpolate(flat, either) layer: u32,
+    // Of the color, of the relief and of what shines. The layer 0 is white.
+    @location(5) @interpolate(flat, either) layers: vec3u,
     @location(6) emission: vec3f,
 }
 
@@ -126,7 +128,7 @@ fn vertex(in: Corner) -> Surface {
     let tint = mix(vec3f(1.0), to_linear(in.copy_tint.rgb), in.color.a);
     out.color = to_linear(in.color.rgb) * tint;
     out.shine = vec2f(in.surface.yz) / 255.0;
-    out.layer = in.surface.x;
+    out.layers = vec3u(in.surface.xw, u32(round(in.emission.a * 255.0)));
     out.emission = to_linear(in.emission.rgb) * in.copy_tint.a;
     return out;
 }
@@ -354,9 +356,29 @@ fn finished(light: vec3f) -> vec3f {
     return select(color, squeezed, color > vec3f(0.7));
 }
 
+// Where a pixel looks, with the relief of its image. The mesh does not say how its image is turned:
+// it comes from how the place in it changes from one pixel to the next.
+fn with_relief(in: Surface, normal: vec3f, wide: vec2f, high: vec2f) -> vec3f {
+    let found = textureSampleGrad(images, image_sampler, in.place, in.layers.y, wide, high).xyz;
+    let relief = found * 2.0 - 1.0;
+    let first = cross(dpdy(in.world), normal);
+    let second = cross(normal, dpdx(in.world));
+    let way = sign(dot(dpdx(in.world), first));
+    // The image goes down, and the relief up.
+    let right = (first * wide.x + second * high.x) * way;
+    let up = (first * wide.y + second * high.y) * -way;
+    let size = vec2f(length(right), length(up));
+    if min(size.x, size.y) <= 0.0 {
+        return normal;
+    }
+    return normalize(right / size.x * relief.x + up / size.y * relief.y + normal * max(relief.z, 0.05));
+}
+
 @fragment
 fn fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let image = textureSample(images, image_sampler, in.place, in.layer).rgb;
+    let image = textureSample(images, image_sampler, in.place, in.layers.x).rgb;
+    let wide = dpdx(in.place);
+    let high = dpdy(in.place);
     let own = image * in.color;
     let to_eye = view.eye.xyz - in.world;
     let away = length(to_eye);
@@ -366,12 +388,19 @@ fn fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec
     if dot(normal, looking) < 0.0 && !front {
         normal = -normal;
     }
+    let flat_sun = dot(normal, view.sun.xyz);
+    var sunny = sunlit(in.world, normal);
+    if in.layers.y != 0u {
+        normal = with_relief(in, normal, wide, high);
+        // What is behind a wall has no sun, although its relief looks at it.
+        sunny *= smoothstep(0.0, 0.1, flat_sun);
+    }
     let gloss = in.shine.x * in.shine.x;
     let metal = in.shine.y;
 
     let open = open_at(in.position.xy, -dot(to_eye, view.forward.xyz));
     // A corner loses the sky, and also a bit of the sun that comes from the walls around.
-    let sun = view.sun_light.rgb * sunlit(in.world, normal) * below_clouds(in.world)
+    let sun = view.sun_light.rgb * sunny * below_clouds(in.world)
         * mix(1.0, open, 0.35);
     let facing = max(dot(normal, view.sun.xyz), 0.0);
     var light = own * (1.0 - metal * gloss) * (sun * facing + around(normal) * open
@@ -386,8 +415,12 @@ fn fragment(in: Surface, @builtin(front_facing) front: bool) -> @location(0) vec
     light += returned * (mirrored(reflect(-looking, normal)) * open + sun * spark * 8.0);
 
     var color = finished(light);
-    let shines = max(in.emission.r, max(in.emission.g, in.emission.b));
-    color = mix(color, in.emission, shines);
+    var emission = in.emission;
+    if in.layers.z != 0u {
+        emission *= textureSampleGrad(images, image_sampler, in.place, in.layers.z, wide, high).rgb;
+    }
+    let shines = max(emission.r, max(emission.g, emission.b));
+    color = mix(color, emission, shines);
     if view.haze.a > 0.0 {
         // Towards the sun, the air shines.
         let glare = pow(max(-dot(looking, view.sun.xyz), 0.0), 6.0) * 0.5;

@@ -13,7 +13,8 @@ use crate::{Color, Image, RenderError};
 pub struct Material {
     /// What every vertex of this material has. The place in it is not used.
     pub(crate) look: Vertex,
-    pub(crate) image: Option<Arc<Image>>,
+    /// As the ones of a vertex.
+    pub(crate) images: [Option<Arc<Image>>; 3],
 }
 
 /// Identifies a material added to [`Textures`](crate::Textures).
@@ -42,7 +43,7 @@ impl Material {
     /// Without an image.
     pub fn plain(color: Color) -> Self {
         let look = Vertex { color: [color.r, color.g, color.b], ..Vertex::PLAIN };
-        Self { look, image: None }
+        Self { look, images: [const { None }; 3] }
     }
 
     /// Reads every material that the objects of a `.glb` use, by name. Images must be PNG.
@@ -56,8 +57,9 @@ impl Material {
         for material in gltf.materials() {
             let name = material.name().ok_or_else(|| model::broken("a material has no name"))?;
             let look = Vertex::of(&material);
-            let image = look.image.and_then(|index| images.get(index)).cloned();
-            if materials.insert(name.to_owned(), Self { look, image }).is_some() {
+            let images =
+                look.images.map(|index| index.and_then(|index| images.get(index)).cloned());
+            if materials.insert(name.to_owned(), Self { look, images }).is_some() {
                 return Err(model::broken(format!("two materials are called `{name}`")));
             }
         }

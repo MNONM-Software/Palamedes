@@ -21,7 +21,8 @@ fn capture(textures: &Textures, frame: &Frame) -> Result<Image, RenderError> {
 }
 
 /// A `.glb` with one flat square, looking up, for each `(name, half of its side, color)`. All of
-/// them use the same image, if there is one, repeated twice on each side. A `lamp` shines by itself.
+/// them use the same image, if there is one, repeated twice on each side. A `lamp` shines by itself,
+/// a `screen` shines with the image, a `relief` has it as a normal map, and a `stain` has dark vertices.
 fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
     let mut data = Vec::new();
     let (mut nodes, mut meshes, mut materials) = (vec![], vec![], vec![]);
@@ -48,6 +49,11 @@ fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
         let normal = add(floats(&[0.0, 1.0, 0.0].repeat(4)), "VEC3", 5126, 4, String::new());
         let place = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0];
         let place = add(floats(&place), "VEC2", 5126, 4, String::new());
+        let stain = (*name == "stain").then(|| {
+            let light = floats(&[0.25, 0.25, 0.25].repeat(4));
+            format!(r#","COLOR_0":{}"#, add(light, "VEC3", 5126, 4, String::new()))
+        });
+        let stain = stain.unwrap_or_default();
         let triangles = [0_u32, 1, 2, 0, 2, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
         let indices = add(triangles, "SCALAR", 5125, 6, String::new());
         nodes.push(format!(
@@ -55,10 +61,15 @@ fn glb(squares: &[(&str, f32, [f32; 3])], png: Option<&[u8]>) -> Vec<u8> {
             index * 100
         ));
         meshes.push(format!(
-            r#"{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{place}}},"indices":{indices},"material":{index}}}]}}"#
+            r#"{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{place}{stain}}},"indices":{indices},"material":{index}}}]}}"#
         ));
-        let texture = if png.is_some() { r#","baseColorTexture":{"index":0}"# } else { "" };
-        let shine = if *name == "lamp" { r#""emissiveFactor":[1,1,1],"# } else { "" };
+        let (texture, shine) = match *name {
+            "lamp" => ("", r#""emissiveFactor":[1,1,1],"#),
+            "screen" => ("", r#""emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},"#),
+            "relief" => ("", r#""normalTexture":{"index":0},"#),
+            _ if png.is_some() => (r#","baseColorTexture":{"index":0}"#, ""),
+            _ => ("", ""),
+        };
         materials.push(format!(
             r#"{{"name":"{name}",{shine}"pbrMetallicRoughness":{{"baseColorFactor":[{r},{g},{b},1],"metallicFactor":0{texture}}}}}"#
         ));
@@ -244,6 +255,68 @@ fn square(shape: &mut Shape, material: MaterialId, tint: Color, [x, y]: [f32; 2]
         (Vec3::new(x + east * half, y, south * half), place)
     });
     shape.polygon(material, tint, &corners);
+}
+
+/// An image with two colors: one at the left and the other at the right.
+fn halves(left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+    let pixels = (0..64 * 64).flat_map(|index| {
+        let [r, g, b] = if index % 64 < 32 { left } else { right };
+        [r, g, b, 255]
+    });
+    Image { size: Size { width: 64, height: 64 }, pixels: pixels.collect() }.to_png().expect("png")
+}
+
+#[test]
+fn a_relief_turns_the_light_of_a_flat_piece() {
+    // Half looks to the left and half to the right.
+    let png = halves([38, 128, 218], [218, 128, 218]);
+    let pieces = [("relief", 1.0, [0.5; 3]), ("plain", 1.0, [0.5; 3])];
+    let mut models = Model::from_glb(&glb(&pieces, Some(&png))).expect("models");
+    let mut textures = Textures::new();
+    let id = textures.add_model(models.remove("relief").expect("relief"));
+    let light = |turn: f32, sun: Vec3| {
+        let copy = Instance::new(id, Vec3::ZERO).scaled(20.0).turned(turn);
+        let mut frame = above(vec![Group::new(vec![copy])]);
+        let own = scene(&mut frame);
+        own.sun = Sun { direction: sun, ambient: BLACK, ground: BLACK, ..own.sun };
+        let image = capture(&textures, &frame).expect("capture");
+        // The image is repeated twice on each side, so its halves change at the middle.
+        [at(&image, 36, 25), at(&image, 44, 25)].map(|[red, _, _]| red)
+    };
+    let from_left = Vec3::new(-0.7, 0.7, 0.0);
+    let [right_half, left_half] = light(0.0, from_left);
+    assert!(left_half > right_half + 60, "{left_half} {right_half}");
+    let [right_half, left_half] = light(0.0, Vec3::new(0.7, 0.7, 0.0));
+    assert!(right_half > left_half + 60, "{left_half} {right_half}");
+    // It turns with its copy.
+    let [left_half, right_half] = light(std::f32::consts::PI, from_left);
+    assert!(right_half > left_half + 60, "{left_half} {right_half}");
+    // And what has no sun does not get it from the relief.
+    let [first, second] = light(0.0, Vec3::new(-0.99, -0.1, 0.0));
+    assert_eq!([first, second], [0, 0]);
+}
+
+#[test]
+fn what_shines_can_have_an_image_and_vertices_can_have_stains() {
+    let png = halves([255; 3], [0; 3]);
+    let glb = glb(&[("screen", 1.0, [0.0; 3]), ("stain", 1.0, [1.0; 3])], Some(&png));
+    let mut models = Model::from_glb(&glb).expect("models");
+    let mut textures = Textures::new();
+    let screen = textures.add_model(models.remove("screen").expect("screen"));
+    let copy = Instance::new(screen, Vec3::ZERO).scaled(20.0);
+    let image = capture(&textures, &above(vec![Group::new(vec![copy])])).expect("capture");
+    let [dark, bright] = [at(&image, 36, 25), at(&image, 44, 25)].map(|[red, _, _]| red);
+    assert!(bright > 200 && dark < 40, "{bright} {dark}");
+
+    let stain = textures.add_model(models.remove("stain").expect("stain"));
+    let copy = Instance::new(stain, Vec3::ZERO).scaled(20.0);
+    let mut frame = above(vec![Group::new(vec![copy])]);
+    let own = scene(&mut frame);
+    own.sun = Sun { intensity: 0.0, ambient: WHITE, ground: WHITE, ..own.sun };
+    let image = capture(&textures, &frame).expect("capture");
+    // A quarter of the light, in sRGB.
+    let [red, _, _] = at(&image, 44, 25);
+    assert!(red.abs_diff(137) < 4, "{red}");
 }
 
 #[test]

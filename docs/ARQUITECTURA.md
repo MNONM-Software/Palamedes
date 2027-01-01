@@ -194,6 +194,8 @@ Se separa en tres casos:
   menos de 100 copias de un modelo, o se ve a medias, las que se ven se juntan con las de otros grupos y viajan en cada frame: es
   más barato que una orden por grupo.
 - **Dos copias de cada modelo:** una completa para la escena, y otra sólo con lugares para las sombras y los rincones.
+- **Imágenes de un material:** hasta tres, el color, el relieve y lo que brilla, con las mismas coordenadas. El relieve se orienta en
+  cada píxel, sin datos extra en los vértices. El color de los vértices multiplica al de la imagen.
 - **Calidad:** `Scene::quality` cambia el tamaño de las sombras, las muestras por píxel, los píxeles de la escena y desde dónde
   se usan los modelos simples. Los sprites van siempre con todos los píxeles de la ventana.
 - **Piezas del juego:** un grupo también puede llevar un `Shape`, con caras planas de cualquier forma sin esquinas hacia adentro.
@@ -202,7 +204,7 @@ Se separa en tres casos:
 - **Señalar:** `Camera3d::ray` da una línea desde el ojo, y `Scene::pick` la copia con nombre más cercana, según la caja que
   la contiene. Se calcula en el procesador. Las piezas del juego no cuentan.
 - **Un juego 2D no paga nada:** sin modelos, esta parte no se crea.
-- **Límites:** sin transparencias, sin relieve en las imágenes, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
+- **Límites:** sin transparencias, un solo sol, sin animaciones. Los faroles no dan sombra. Una caja no sabe de patios ni
   huecos al señalar. En modo desarrollo, el lugar que muestra el panel es el de la pantalla 2D, no el del piso.
 - **Trampa de `wgpu` en web:** una textura con 6, 12 o 18 capas se toma por un cubo y se ve negra. El motor agrega una.
 

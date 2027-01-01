@@ -176,6 +176,8 @@ relieve, para que cada figura se ilumine del lado de la luz.
 ## 3D
 Una unidad es un metro. X va a la derecha, Y hacia arriba y Z hacia quien mira: el piso es XZ. Los modelos son `.glb` con
 normales, UV e imágenes PNG cuadradas de 512 píxeles. Conviene un solo archivo con todos, porque comparten las imágenes.
+Un material puede traer además relieve (`normalTexture`) y una imagen de lo que brilla (`emissiveTexture`), con las mismas UV. El
+color de los vértices (`COLOR_0`) tiñe la imagen: sirve para manchas y rincones. Todo sale de Blender, sin código.
 
 ```rust
 use palamedes_render::{

@@ -119,7 +119,7 @@ pub(crate) struct MeshRenderer {
     /// By the address of the group. The `Weak` keeps it from being used by another one.
     groups: HashMap<usize, (Weak<GroupData>, GroupBuffers)>,
     /// With the layer of the image of each one.
-    materials: Vec<(Material, u8)>,
+    materials: Vec<(Material, [u8; 3])>,
     /// One copy that changes nothing: a shape is drawn as if it was a model.
     itself: wgpu::Buffer,
     chooser: Chooser,
@@ -157,11 +157,11 @@ impl MeshRenderer {
         let materials = materials
             .iter()
             .map(|material| {
-                let layer = match &material.image {
-                    Some(image) => packed.layer(image)?,
-                    None => 0,
-                };
-                Ok((material.clone(), layer))
+                let mut layers = [0; 3];
+                for (layer, image) in layers.iter_mut().zip(&material.images) {
+                    *layer = image.as_ref().map_or(Ok(0), |image| packed.layer(image))?;
+                }
+                Ok((material.clone(), layers))
             })
             .collect::<Result<_, RenderError>>()?;
         let triangles =
@@ -547,7 +547,7 @@ impl MeshRenderer {
         let mut bytes = Vec::with_capacity(shape.vertices.len() * VERTEX_BYTES as usize);
         for vertex in &shape.vertices {
             let (index, loaded) = (vertex.material.0, self.materials.len());
-            let (material, layer) =
+            let (material, layers) =
                 self.materials.get(index).ok_or(RenderError::UnknownMaterial { index, loaded })?;
             let vertex = Vertex {
                 position: vertex.position,
@@ -557,7 +557,7 @@ impl MeshRenderer {
                 tinted: false,
                 ..material.look
             };
-            add_vertex(&mut bytes, &vertex, *layer);
+            add_vertex(&mut bytes, &vertex, *layers);
         }
         Ok(bytes)
     }
@@ -687,8 +687,8 @@ impl Packed {
         let layers =
             model.images.iter().map(|image| self.layer(image)).collect::<Result<Vec<_>, _>>()?;
         for vertex in &model.vertices {
-            let layer = vertex.image.map_or(0, |image| layers[image]);
-            add_vertex(&mut self.vertices, vertex, layer);
+            let own = vertex.images.map(|image| image.map_or(0, |image| layers[image]));
+            add_vertex(&mut self.vertices, vertex, own);
         }
         let start = self.indices.len() as u32;
         // WebGL2 cannot add the first vertex by itself.
@@ -743,7 +743,7 @@ fn bare(vertices: &[u8], indices: &[u32]) -> (Vec<u8>, Vec<u32>) {
     (places, indices.iter().map(|index| own[*index as usize]).collect())
 }
 
-fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, layer: u8) {
+fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, [layer, relief, glow]: [u8; 3]) {
     let floats = |bytes: &mut Vec<u8>, values: &[f32]| {
         bytes.extend(values.iter().flat_map(|value| value.to_ne_bytes()));
     };
@@ -752,8 +752,8 @@ fn add_vertex(bytes: &mut Vec<u8>, vertex: &Vertex, layer: u8) {
     bytes.extend(normal.into_iter().chain([0]));
     floats(bytes, &vertex.place.to_array());
     bytes.extend(vertex.color.into_iter().chain([u8::from(vertex.tinted) * 255]));
-    bytes.extend([layer, vertex.gloss, vertex.metal, 0]);
-    bytes.extend(vertex.emission.into_iter().chain([0]));
+    bytes.extend([layer, vertex.gloss, vertex.metal, relief]);
+    bytes.extend(vertex.emission.into_iter().chain([glow]));
 }
 
 /// Sends the images, each one with its smaller versions, that are used from far away.
@@ -1230,7 +1230,7 @@ mod tests {
         };
         let mut bytes = Vec::new();
         for (x, normal) in [(1.0, Vec3::X), (2.0, Vec3::X), (1.0, Vec3::Y), (3.0, Vec3::Y)] {
-            add_vertex(&mut bytes, &corner(x, normal), 0);
+            add_vertex(&mut bytes, &corner(x, normal), [0; 3]);
         }
         let (places, indices) = bare(&bytes, &[0, 1, 2, 2, 3, 0]);
         assert_eq!(indices, [0, 1, 0, 0, 2, 0]);

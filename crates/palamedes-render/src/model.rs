@@ -1,6 +1,6 @@
 //! 3D models in memory, and how they are read from a `.glb`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec2, Vec3};
@@ -28,8 +28,8 @@ pub(crate) struct Vertex {
     pub place: Vec2,
     /// sRGB. It multiplies the image.
     pub color: [u8; 3],
-    /// In `Model::images`.
-    pub image: Option<usize>,
+    /// In `Model::images`: its color, where each pixel of it looks, and how much each one shines.
+    pub images: [Option<usize>; 3],
     /// Whether it takes the color of each copy.
     pub tinted: bool,
     /// From 0 to 255.
@@ -45,7 +45,7 @@ impl Vertex {
         normal: Vec3::Y,
         place: Vec2::ZERO,
         color: [255; 3],
-        image: None,
+        images: [None; 3],
         tinted: false,
         gloss: 0,
         metal: 0,
@@ -59,7 +59,12 @@ impl Vertex {
         let [r, g, b, _] = look.base_color_factor();
         Self {
             color: [r, g, b].map(|value| channel(to_srgb(value))),
-            image: look.base_color_texture().map(|image| image.texture().source().index()),
+            images: [
+                look.base_color_texture().map(|image| image.texture()),
+                material.normal_texture().map(|image| image.texture()),
+                material.emissive_texture().map(|image| image.texture()),
+            ]
+            .map(|texture| texture.map(|texture| texture.source().index())),
             tinted: material.name().is_some_and(|name| name.starts_with(TINTED)),
             gloss: channel(1.0 - look.roughness_factor()),
             metal: channel(look.metallic_factor()),
@@ -76,6 +81,10 @@ impl Model {
     /// Each object keeps its turn and its size, but not its place: they can be side by side in the
     /// file. Its children are part of it. A material whose name starts with `tint` takes the color
     /// of each copy ([`Instance::tint`](crate::Instance)). Images must be PNG.
+    ///
+    /// A material can have a normal map, to show a relief that the mesh does not have, and an image
+    /// for what shines. The three images use the same UV. The colors of the vertices (`COLOR_0`)
+    /// multiply the one of the material: they are for stains and for corners without light.
     pub fn from_glb(bytes: &[u8]) -> Result<BTreeMap<String, Self>, RenderError> {
         let (gltf, binary) = open(bytes)?;
         let images = images(&gltf, &binary)?;
@@ -147,27 +156,44 @@ impl Model {
             return Err(broken("it has lines or points, and only triangles can be drawn"));
         }
         let material = primitive.material();
-        let texture = material.pbr_metallic_roughness().base_color_texture();
         let looks = Vertex::of(&material);
+        let textured = looks.images.iter().any(Option::is_some);
+        let sets = [
+            material.pbr_metallic_roughness().base_color_texture().map(|image| image.tex_coord()),
+            material.normal_texture().map(|image| image.tex_coord()),
+            material.emissive_texture().map(|image| image.tex_coord()),
+        ];
+        let mut sets = sets.into_iter().flatten();
+        let set = sets.next().unwrap_or(0);
+        if sets.any(|other| other != set) {
+            return Err(broken("the images of a material must use the same UV"));
+        }
 
         let reader = primitive.reader(|_| Some(binary));
         let positions = reader.read_positions().ok_or_else(|| broken("a mesh has no positions"))?;
         let mut normals = reader
             .read_normals()
             .ok_or_else(|| broken("a mesh has no normals: turn them on when exporting"))?;
-        let set = texture.as_ref().map_or(0, |texture| texture.tex_coord());
         let mut places = reader.read_tex_coords(set).map(|places| places.into_f32());
-        if places.is_none() && texture.is_some() {
+        if places.is_none() && textured {
             return Err(broken("a mesh with an image does not say where it goes (UV)"));
         }
+        let mut stains = reader.read_colors(0).map(|colors| colors.into_rgb_f32());
         let turn = Mat3::from_mat4(place).inverse().transpose();
         let first = self.vertices.len() as u32;
         for position in positions {
+            let stain = stains.as_mut().and_then(Iterator::next).unwrap_or([1.0; 3]);
+            let mut color = looks.color;
+            for (own, stain) in color.iter_mut().zip(stain).filter(|(_, stain)| *stain < 1.0) {
+                let light = to_linear(f32::from(*own) / 255.0) * stain.max(0.0);
+                *own = (to_srgb(light) * 255.0).round() as u8;
+            }
             self.vertices.push(Vertex {
                 position: place.transform_point3(position.into()),
                 normal: (turn * Vec3::from(normals.next().unwrap_or([0.0, 1.0, 0.0])))
                     .normalize_or(Vec3::Y),
                 place: places.as_mut().and_then(Iterator::next).unwrap_or_default().into(),
+                color,
                 ..looks
             });
         }
@@ -186,13 +212,12 @@ impl Model {
 
     fn keep_used_images(&mut self) {
         let mut kept = Vec::new();
-        for vertex in &mut self.vertices {
-            let Some(image) = vertex.image else { continue };
-            let place = kept.iter().position(|&other| other == image).unwrap_or_else(|| {
-                kept.push(image);
+        for image in self.vertices.iter_mut().flat_map(|vertex| vertex.images.iter_mut().flatten())
+        {
+            *image = kept.iter().position(|other| other == image).unwrap_or_else(|| {
+                kept.push(*image);
                 kept.len() - 1
             });
-            vertex.image = Some(place);
         }
         self.images = kept.into_iter().map(|image| self.images[image].clone()).collect();
     }
@@ -216,9 +241,21 @@ pub(crate) fn images(gltf: &gltf::Gltf, binary: &[u8]) -> Result<Vec<Arc<Image>>
         }
         let end = view.offset() + view.length();
         let png = binary.get(view.offset()..end).ok_or_else(|| broken("an image is cut"))?;
-        images.push(Arc::new(Image::from_png(png)?));
+        images.push(Image::from_png(png)?);
     }
-    Ok(images)
+    // All of them are read as colors, and a relief has directions. It is written the other way, so
+    // that they arrive right.
+    let reliefs = gltf.materials().filter_map(|material| material.normal_texture());
+    let reliefs: BTreeSet<_> = reliefs.map(|image| image.texture().source().index()).collect();
+    let coded: Vec<u8> = (0..=255_u8)
+        .map(|value| (to_srgb(f32::from(value) / 255.0) * 255.0).round() as u8)
+        .collect();
+    for relief in reliefs {
+        for value in &mut images[relief].pixels {
+            *value = coded[usize::from(*value)];
+        }
+    }
+    Ok(images.into_iter().map(Arc::new).collect())
 }
 
 pub(crate) fn broken(cause: impl Into<String>) -> RenderError {
