@@ -320,6 +320,31 @@ fn play(events: &[Event], step: &Sound, caught: &Sound, audio: &mut Audio) {
 `Sound::from_wav` lee un WAV sin comprimir. El mismo sonido se oye una vez por frame y hasta cuatro a la vez. En web, el
 sonido arranca con la primera tecla.
 
+### Música
+Un tema son de una a ocho capas en OGG Vorbis que suenan juntas, por ejemplo una por instrumento. Todas duran lo mismo y tienen la
+misma frecuencia. Al terminar vuelve a empezar, sin corte.
+
+```rust
+use palamedes_platform::{Audio, Music};
+
+fn music(calm: &Music, fight: &Music, is_fighting: bool, people: usize, audio: &mut Audio) {
+    if is_fighting {
+        audio.play_music(fight, &[1.0], 0.5);
+    } else {
+        // La guitarra siempre, y la flauta sólo cuando hay gente.
+        let flute = if people > 2 { 1.0 } else { 0.0 };
+        audio.play_music(calm, &[1.0, flute], 2.0);
+    }
+}
+```
+
+- Se llama en cada `ticked` con lo que tiene que sonar **ahora**. Si ese tema ya suena, sigue, y sólo cambian los volúmenes. Si es
+  otro, entra desde el principio mientras el anterior se va.
+- El último número son los segundos que tarda en ir del silencio a todo el volumen.
+- `audio.stop_music(1.0)` la apaga. `Music::from_ogg(&[include_bytes!("guitar.ogg"), include_bytes!("flute.ogg")])` la lee, y
+  `music.seconds()` dice cuánto dura una vuelta.
+- Con MP3 el bucle se corta, porque el formato agrega silencio: exportar directo a OGG.
+
 ## Pantallas y pausa
 Inicio, partida, pausa y final son un `enum` en el estado. `step` mira en cuál está y avanza sólo lo que corresponde.
 
@@ -351,4 +376,4 @@ fn best_score(score: u32) -> Result<u32, PlatformError> {
   las herramientas.
 
 ## Lo que no hay
-Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick, música en bucle ni multijugador. Lo que haga falta se resuelve en el juego, y se anota para proponerlo en el motor.
+Botones y paneles, mapas de baldosas, choques, búsqueda de caminos, joystick ni multijugador. Lo que haga falta se resuelve en el juego, y se anota para proponerlo en el motor.

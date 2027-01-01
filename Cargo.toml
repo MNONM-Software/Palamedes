@@ -42,8 +42,9 @@ console_error_panic_hook = "0.1.7"
 web-sys = { version = "0.3.108", features = ["Storage", "Window"] }
 # To make smaller what the browser keeps. `png` already brings it.
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
-# Only WAV without compression: every other format makes the web build larger.
+# Short sounds are WAV without compression. Music is OGG, that symphonia reads: kira already brings it.
 kira = { version = "=0.12.6", default-features = false, features = ["cpal", "pcm", "wav"] }
+symphonia = { version = "=0.6.1", default-features = false, features = ["ogg", "vorbis"] }
 
 # palamedes-dev. Never part of a published game. The two connectors have the same version as egui.
 egui = { version = "=0.38.1", default-features = false, features = ["default_fonts"] }

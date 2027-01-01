@@ -2,6 +2,14 @@
 
 Este repo empieza en la `0.13.0`. Las versiones anteriores no tienen tag acá.
 
+## Sin publicar
+- `palamedes-platform`: música en bucle. `Music::from_ogg` lee de una a ocho capas en OGG Vorbis, que suenan juntas, y
+  `Audio::play_music` dice qué tema suena y con qué volumen cada capa. Cambiar de tema o de volumen es gradual.
+  `Audio::stop_music` la apaga.
+- Se descomprime mientras suena: ocupa en memoria lo mismo que sus archivos, y no frena el juego al empezar un tema.
+
+**Cómo migrar:** `PlatformError` tiene un caso más, `Music`. Un juego que no los nombra a todos no tiene que cambiar nada.
+
 ## 0.21.0 (01/01/2027)
 - `palamedes-render`: las piezas que arma el juego se pueden pintar y teñir:
   - `Shape::paint` pinta encima de lo que ya está: líneas de una calle, manchas, tierra que se pierde en el pasto. Deja ver lo de

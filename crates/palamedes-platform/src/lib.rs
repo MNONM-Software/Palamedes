@@ -7,6 +7,7 @@ mod error;
 mod game;
 mod keyboard;
 mod mouse;
+mod music;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod packing;
 mod storage;
@@ -22,6 +23,7 @@ pub use error::PlatformError;
 pub use game::Game;
 pub use keyboard::{Key, Keyboard};
 pub use mouse::{Mouse, MouseButton};
+pub use music::Music;
 pub use storage::Storage;
 
 use app::{App, GpuReady, Host};

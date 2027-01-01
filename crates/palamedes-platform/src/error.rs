@@ -8,6 +8,7 @@ pub enum PlatformError {
     Window(String),
     Render(RenderError),
     Sound(String),
+    Music(String),
     WriteCapture { path: PathBuf, cause: io::Error },
     Storage { name: String, cause: String },
 }
@@ -25,6 +26,10 @@ impl fmt::Display for PlatformError {
             Self::Sound(cause) => {
                 write!(f, "Cannot read the sound: {cause}. Export it as a WAV without compression")
             }
+            Self::Music(cause) => write!(
+                f,
+                "Cannot read the music: {cause}. Export each layer as OGG Vorbis, all with the same length and sample rate"
+            ),
             Self::WriteCapture { path, cause } => write!(
                 f,
                 "Cannot write the capture to `{}`: {cause}. Check that the folder exists",

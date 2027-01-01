@@ -12,6 +12,7 @@ kira.workspace = true
 palamedes-core.workspace = true
 palamedes-dev = { workspace = true, features = ["tools"], optional = true }
 palamedes-render.workspace = true
+symphonia.workspace = true
 web-time.workspace = true
 winit.workspace = true
 

@@ -7,7 +7,8 @@ use kira::sound::PlaybackState;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend};
 
-use crate::PlatformError;
+use crate::music::Control;
+use crate::{Music, PlatformError};
 
 /// How many times the same sound can be heard at once.
 const MOST_AT_ONCE: usize = 4;
@@ -39,6 +40,8 @@ pub struct Audio {
     /// `None` until it starts, and if there is no sound card.
     player: Option<Player<DefaultBackend>>,
     was_started: bool,
+    /// The music that was asked for before the sound could start, and its volumes.
+    waiting: Option<(Music, Vec<f32>)>,
 }
 
 impl Audio {
@@ -52,6 +55,28 @@ impl Audio {
         }
     }
 
+    /// The music that is heard from now on, and the volume of each of its layers, from 0 to 1. The
+    /// layers without a volume are silent. At the end it begins again.
+    ///
+    /// It can be called in every tick. If that music is already being heard, it goes on, and its
+    /// layers go to their new volumes. If not, it comes in from the beginning while the other one
+    /// goes out. Going from silence to the whole volume takes `seconds`.
+    pub fn play_music(&mut self, music: &Music, volumes: &[f32], seconds: f32) {
+        if let Some(player) = &mut self.player {
+            player.play_music(music, volumes, seconds);
+        } else if !self.was_started {
+            self.waiting = Some((music.clone(), volumes.to_vec()));
+        }
+    }
+
+    /// The music goes out in `seconds`.
+    pub fn stop_music(&mut self, seconds: f32) {
+        self.waiting = None;
+        if let Some(player) = &mut self.player {
+            player.stop_music(seconds);
+        }
+    }
+
     /// Only the first call does something. Browsers want it after the player does something.
     pub(crate) fn start(&mut self) {
         if std::mem::replace(&mut self.was_started, true) {
@@ -61,6 +86,9 @@ impl Audio {
             Ok(manager) => self.player = Some(Player::new(manager)),
             // On web there is nowhere to write it.
             Err(e) => eprintln!("There will be no sound: {e}. Check the sound card"),
+        }
+        if let Some((music, volumes)) = self.waiting.take() {
+            self.play_music(&music, &volumes, 0.0);
         }
     }
 
@@ -77,11 +105,13 @@ struct Player<B: Backend> {
     playing: Vec<(usize, StaticSoundHandle)>,
     /// The keys of what started in this frame.
     started: Vec<usize>,
+    /// The music that is coming in or being heard. The one that goes out ends on its own.
+    music: Option<(Music, Control)>,
 }
 
 impl<B: Backend> Player<B> {
     fn new(manager: AudioManager<B>) -> Self {
-        Self { manager, playing: Vec::new(), started: Vec::new() }
+        Self { manager, playing: Vec::new(), started: Vec::new(), music: None }
     }
 
     fn start_frame(&mut self) {
@@ -102,6 +132,26 @@ impl<B: Backend> Player<B> {
         if let Ok(handle) = self.manager.play(sound.0.volume(volume)) {
             self.playing.push((key, handle));
             self.started.push(key);
+        }
+    }
+
+    fn play_music(&mut self, music: &Music, volumes: &[f32], seconds: f32) {
+        if let Some((heard, control)) = &self.music
+            && heard.is(music)
+        {
+            return control.set(volumes, seconds);
+        }
+        self.stop_music(seconds);
+        let (player, control) = music.start(volumes, seconds);
+        // If there is no room for one more, it is tried again in the next call.
+        if self.manager.play(player).is_ok() {
+            self.music = Some((music.clone(), control));
+        }
+    }
+
+    fn stop_music(&mut self, seconds: f32) {
+        if let Some((_, control)) = self.music.take() {
+            control.stop(seconds);
         }
     }
 }
@@ -197,6 +247,55 @@ mod tests {
             player.play(&sound(100), volume);
         }
         assert_eq!(player.playing.len(), 0);
+    }
+
+    fn music() -> Music {
+        Music::from_ogg(&[include_bytes!("music/440.ogg")]).expect("valid music")
+    }
+
+    fn pass(player: &mut Player<MockBackend>) {
+        for _ in 0..40 {
+            player.manager.backend_mut().on_start_processing();
+            player.manager.backend_mut().process();
+        }
+    }
+
+    #[test]
+    fn asking_for_the_same_music_again_does_not_begin_it_again() {
+        let mut player = player();
+        let (one, other) = (music(), music());
+        for _ in 0..10 {
+            player.play_music(&one.clone(), &[1.0], 0.0);
+            pass(&mut player);
+        }
+        assert_eq!(player.manager.main_track().num_sounds(), 1);
+        player.play_music(&other, &[1.0], 100.0);
+        pass(&mut player);
+        assert_eq!(
+            player.manager.main_track().num_sounds(),
+            2,
+            "one goes out and the other comes in"
+        );
+    }
+
+    #[test]
+    fn the_music_that_stops_leaves_its_room() {
+        let mut player = player();
+        player.play_music(&music(), &[1.0], 0.0);
+        pass(&mut player);
+        player.stop_music(0.0);
+        pass(&mut player);
+        player.manager.backend_mut().on_start_processing();
+        assert_eq!(player.manager.main_track().num_sounds(), 0);
+    }
+
+    #[test]
+    fn the_music_asked_for_before_the_first_key_waits() {
+        let mut audio = Audio::default();
+        audio.play_music(&music(), &[0.5], 1.0);
+        assert!(audio.waiting.as_ref().is_some_and(|(_, volumes)| volumes == &[0.5]));
+        audio.stop_music(1.0);
+        assert!(audio.waiting.is_none());
     }
 
     #[test]

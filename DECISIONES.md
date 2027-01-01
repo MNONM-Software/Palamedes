@@ -20,6 +20,19 @@ MNONM pidió mejorar los caminos y el suelo del city builder. Faltaban líneas, 
 
 ## 31/12/2026
 
+### Música por capas: aprobada por MNONM, los detalles los decidió Claude
+Ya la pidieron dos juegos, Ludo Magic y QuitaPenas. MNONM eligió las capas antes que un tema de un solo archivo.
+- **Un tema es hasta ocho archivos que suenan juntos,** por ejemplo uno por instrumento. Así la música acompaña lo que pasa sin
+  cambiar de tema. **Costo:** se descomprimen todas, también las que están en silencio, para que no se desfasen.
+- **El juego dice qué quiere oír, y puede repetirlo en cada tick.** Si ya suena, sigue. No hay órdenes que se pierdan al cargar una
+  partida o al volver atrás. **Descartado:** devolverle al juego un control por cada tema, que tendría que guardar y cuidar.
+- **Se descomprime mientras suena, de a centésimas de segundo.** **Descartado:** hacerlo al empezar, como con los sonidos: una capa
+  de 45 segundos ocupa 16 MB, y en el navegador frenaría el juego.
+- **OGG Vorbis, sólo para la música.** Se revisa «sólo con WAV sin comprimir»: un tema de 45 segundos pesa 8 MB en WAV y menos de 1
+  en OGG. **Descartado:** MP3, que agrega un silencio al principio y al final, y el bucle se corta.
+- **Se nombra `symphonia` en `palamedes-platform`.** `kira` ya la traía y ya lee los WAV con ella: se suman sus partes para OGG y
+  Vorbis. Hace falta porque en web `kira` sólo sabe leer un archivo entero.
+
 ### Modelos con relieve, manchas e imágenes que brillan (`0.20.0`): decidido por Claude, a revisar por MNONM
 MNONM vio planos los modelos del city builder y pidió volumen, detalles y mejores texturas.
 - **Se revisa «no se sumó relieve en las imágenes de los modelos»** (`0.16.0`). De lejos no se nota, pero ese juego se mira también
@@ -311,7 +324,7 @@ probarlo en su PC:**
 - **Motivo:** no se pierde nada aunque un frame junte varios ticks o pasen dos cosas a la vez. `sim` sigue sin
   saber que hay sonido.
 - **Elegido por MNONM.** **Descartado:** comparar el estado de antes con el de ahora y deducir qué pasó.
-- **`kira`, sólo con WAV sin comprimir:** los otros formatos agrandan la versión web.
+- **`kira`, sólo con WAV sin comprimir:** los otros formatos agrandan la versión web. La música se revisó: va en OGG.
 - **El mismo sonido, una vez por frame y hasta cuatro a la vez:** más sólo suman volumen.
 
 ### Un juego nace con `palamedes new`, desde una plantilla que ya corre
