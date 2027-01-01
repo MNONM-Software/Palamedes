@@ -30,6 +30,37 @@ pub struct Shape {
     pub(crate) indices: Vec<u32>,
     /// The same, for what is painted over the rest.
     pub(crate) painted: Vec<u32>,
+    pub(crate) ground: Vec<GroundVertex>,
+    pub(crate) ground_indices: Vec<u32>,
+    /// Places of the surface, and how deep it is below.
+    pub(crate) water: Vec<(Vec3, f32)>,
+    pub(crate) water_indices: Vec<u32>,
+}
+
+/// One of the materials of a [`Shape::ground`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Soil {
+    pub material: MaterialId,
+    /// How many meters its image covers, up to 31. It is kept in eighths of a meter.
+    pub size: f32,
+}
+
+/// A corner of a [`Shape::ground`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundCorner {
+    pub position: Vec3,
+    /// Towards where it looks. The light changes little by little from one corner to the next.
+    pub normal: Vec3,
+    /// How much there is of each material. They do not need to add up to 1.
+    pub parts: [f32; 4],
+    /// Multiplies the color of all of them.
+    pub tint: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GroundVertex {
+    pub soils: [Option<Soil>; 4],
+    pub corner: GroundCorner,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +142,44 @@ impl Shape {
         self.painted.extend(own);
     }
 
+    /// A ground that is not flat, of up to four materials: grass that turns into earth, or the rock of a
+    /// slope. Each triangle has the places of its corners in `corners`, against the clock seen from above.
+    ///
+    /// Between two corners the materials do not fade: the brightest parts of an image get first into the
+    /// other one, as stones in the grass. The images are laid from above, with the top to the south. The
+    /// color and the relief of each material are used, and not what shines.
+    pub fn ground(
+        &mut self,
+        soils: &[Soil],
+        corners: &[GroundCorner],
+        triangles: impl IntoIterator<Item = [u32; 3]>,
+    ) {
+        let soils = std::array::from_fn(|index| soils.get(index).copied());
+        let first = self.ground.len() as u32;
+        self.ground.extend(corners.iter().map(|&corner| GroundVertex { soils, corner }));
+        self.ground_indices.extend(known(triangles, first, corners.len()));
+    }
+
+    /// The surface of a lake. Each corner has its place, and how deep the water is there, in meters: where
+    /// it is 0 the water ends. Put the floor below it with the rest. How it looks is in
+    /// [`Look::water`](crate::Look).
+    pub fn water(
+        &mut self,
+        corners: &[(Vec3, f32)],
+        triangles: impl IntoIterator<Item = [u32; 3]>,
+    ) {
+        let first = self.water.len() as u32;
+        self.water.extend_from_slice(corners);
+        self.water_indices.extend(known(triangles, first, corners.len()));
+    }
+
+    /// Every place that it has.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Vec3> {
+        let pieces = self.vertices.iter().map(|vertex| vertex.position);
+        let ground = self.ground.iter().map(|vertex| vertex.corner.position);
+        pieces.chain(ground).chain(self.water.iter().map(|corner| corner.0))
+    }
+
     /// The indices of a piece, once it has its vertices.
     fn add(
         &mut self,
@@ -136,12 +205,24 @@ impl Shape {
     }
 
     pub fn triangles(&self) -> usize {
-        (self.indices.len() + self.painted.len()) / 3
+        let parts = [&self.indices, &self.painted, &self.ground_indices, &self.water_indices];
+        parts.map(Vec::len).iter().sum::<usize>() / 3
     }
 
     pub fn is_empty(&self) -> bool {
         self.triangles() == 0
     }
+}
+
+/// The triangles whose corners exist, counted from `first`.
+fn known(
+    triangles: impl IntoIterator<Item = [u32; 3]>,
+    first: u32,
+    count: usize,
+) -> impl Iterator<Item = u32> {
+    let exists = move |index: &u32| (*index as usize) < count;
+    let triangles = triangles.into_iter().filter(move |triangle| triangle.iter().all(exists));
+    triangles.flatten().map(move |index| first + index)
 }
 
 #[cfg(test)]
@@ -164,6 +245,24 @@ mod tests {
         // The next piece uses its own corners.
         shape.polygon(MaterialId(1), Color::WHITE, &floor[..3]);
         assert_eq!(shape.indices[9..], [5, 6, 7]);
+    }
+
+    #[test]
+    fn grounds_count_from_their_own_corners() {
+        let corner = |x: f32| GroundCorner {
+            position: Vec3::X * x,
+            normal: Vec3::Y,
+            parts: [1.0, 0.0, 0.0, 0.0],
+            tint: Color::WHITE,
+        };
+        let soil = [Soil { material: MaterialId(0), size: 4.0 }];
+        let mut shape = Shape::new();
+        shape.ground(&soil, &[corner(0.0), corner(1.0), corner(2.0)], [[0, 1, 2]]);
+        // One of its corners does not exist.
+        shape.ground(&soil, &[corner(3.0), corner(4.0), corner(9.0)], [[2, 1, 0], [0, 1, 3]]);
+        assert_eq!(shape.ground_indices, [0, 1, 2, 5, 4, 3]);
+        shape.water(&[(Vec3::Y, 1.0), (Vec3::X, 2.0), (Vec3::Z, 0.0)], [[0, 1, 2]]);
+        assert_eq!((shape.triangles(), shape.places().count()), (3, 9));
     }
 
     #[test]

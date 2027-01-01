@@ -19,10 +19,11 @@ use crate::gpu::{Gpu, clear_value, extent, layer_count, texture_entry};
 use crate::model::Vertex;
 use crate::model::{to_linear, to_srgb};
 use crate::scene::GroupData;
+use crate::shape::GroundVertex;
 use crate::visible::{Chooser, Chosen, Draw, INSTANCE_BYTES, Mesh, Sight, add_instance};
 use crate::{
-    Frame, Image, Instance, Lamp, Material, Model, ModelId, Quality, RenderError, Scene, Shape,
-    Size,
+    Frame, Image, Instance, Lamp, Material, MaterialId, Model, ModelId, Quality, RenderError,
+    Scene, Shape, Size,
 };
 
 /// Every image of a model ends with this size, because they share one texture with many layers.
@@ -44,7 +45,7 @@ const LAMP_SIDE: u32 = 1024;
 /// The same number is in the shader.
 const GLOW_HEIGHT: u32 = 270;
 /// Two matrices and fifteen vectors.
-const VIEW_BYTES: u64 = 2 * 64 + 15 * 16;
+const VIEW_BYTES: u64 = 2 * 64 + 17 * 16;
 
 /// What a group left in the GPU. An empty buffer has no place there.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,10 +57,21 @@ struct GroupBuffers {
 #[derive(Clone, Debug, PartialEq)]
 struct ShapeBuffers {
     triangles: Triangles,
-    /// Indices of what is solid. What is painted over it comes after.
-    solid: u32,
-    count: u32,
+    /// Where each part of its indices ends, in the order of [`Parts`].
+    ends: [u32; 4],
 }
+
+impl ShapeBuffers {
+    fn part(&self, part: usize) -> Range<u32> {
+        part.checked_sub(1).map_or(0, |before| self.ends[before])..self.ends[part]
+    }
+}
+
+/// The parts of a shape, in the order in which they are drawn: first what is solid.
+const PIECES: usize = 0;
+const GROUND: usize = 1;
+const PAINTED: usize = 2;
+const WATER: usize = 3;
 
 /// Vertices and indices, twice. `bare` only has places: a corner with a normal for each face is one
 /// vertex there and not three, so what does not paint takes half of the time. The same range of
@@ -114,8 +126,8 @@ pub(crate) struct MeshRenderer {
     /// With the pixels of each side.
     shadow: (wgpu::TextureView, u32),
     shadow_pipeline: wgpu::RenderPipeline,
-    /// For what is solid and for what is painted over it, with whether they are for smooth edges.
-    pipelines: ([wgpu::RenderPipeline; 2], bool),
+    /// For each part of a shape, with whether they are for smooth edges.
+    pipelines: ([wgpu::RenderPipeline; 4], bool),
     finish_pipeline: wgpu::RenderPipeline,
     targets: Option<Targets>,
     /// By the address of the group. The `Weak` keeps it from being used by another one.
@@ -417,7 +429,8 @@ impl MeshRenderer {
                 self.lamps = instance_buffer(&gpu.device, size);
             }
             gpu.queue.write_buffer(&self.lamps, 0, &bytes);
-            let mut pass = begin_near_pass(encoder, &self.lamp_target, None, wgpu::Color::BLACK);
+            let mut pass =
+                begin_near_pass(encoder, &self.lamp_target, None, wgpu::Color::TRANSPARENT);
             pass.set_pipeline(&self.lamp_pipeline);
             pass.set_bind_group(0, &self.view_group, &[]);
             pass.set_vertex_buffer(0, self.lamps.slice(..));
@@ -466,14 +479,16 @@ impl MeshRenderer {
                 )),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipelines.0[0]);
+            pass.set_pipeline(&self.pipelines.0[PIECES]);
             pass.set_bind_group(0, &self.view_group, &[]);
             pass.set_bind_group(1, &self.surface_group, &[]);
             let before = targets.corners.as_ref().map(|corners| &corners.soft.1);
             pass.set_bind_group(2, before.unwrap_or(&self.nothing_before), &[]);
             self.draw_chosen(&mut pass, scene, &seen, false);
-            pass.set_pipeline(&self.pipelines.0[1]);
-            self.draw_shapes(&mut pass, scene, &seen, false, |shape| shape.solid..shape.count);
+            for part in [GROUND, PAINTED, WATER] {
+                pass.set_pipeline(&self.pipelines.0[part]);
+                self.draw_shapes(&mut pass, scene, &seen, false, |shape| shape.part(part));
+            }
         }
         if let Some([first, second]) = &targets.glow {
             let steps = [(&targets.finish, first), (&first.1, second), (&second.1, first)];
@@ -539,10 +554,21 @@ impl MeshRenderer {
                 None
             } else {
                 let vertices = self.shape_bytes(shape)?;
-                let indices = [&shape.indices[..], &shape.painted].concat();
+                // All of them share one list of vertices: the ones of the pieces, the ground and the water.
+                let ground = shape.vertices.len() as u32;
+                let water = ground + shape.ground.len() as u32;
+                let (mut indices, mut ends) = (Vec::new(), [0; 4]);
+                for (end, (own, first)) in ends.iter_mut().zip([
+                    (&shape.indices, 0),
+                    (&shape.ground_indices, ground),
+                    (&shape.painted, 0),
+                    (&shape.water_indices, water),
+                ]) {
+                    indices.extend(own.iter().map(|index| index + first));
+                    *end = indices.len() as u32;
+                }
                 let triangles = Triangles::new(&gpu.device, label, &vertices, &indices);
-                let solid = shape.indices.len() as u32;
-                Some(ShapeBuffers { triangles, solid, count: indices.len() as u32 })
+                Some(ShapeBuffers { triangles, ends })
             };
             self.groups.insert(key, (Arc::downgrade(&group.0), GroupBuffers { copies, shape }));
         }
@@ -552,9 +578,7 @@ impl MeshRenderer {
     fn shape_bytes(&self, shape: &Shape) -> Result<Vec<u8>, RenderError> {
         let mut bytes = Vec::with_capacity(shape.vertices.len() * VERTEX_BYTES as usize);
         for vertex in &shape.vertices {
-            let (index, loaded) = (vertex.material.0, self.materials.len());
-            let (material, layers) =
-                self.materials.get(index).ok_or(RenderError::UnknownMaterial { index, loaded })?;
+            let (material, layers) = self.material(vertex.material)?;
             let opacity = vertex.tint.a;
             let vertex = Vertex {
                 position: vertex.position,
@@ -566,7 +590,48 @@ impl MeshRenderer {
             };
             add_vertex(&mut bytes, &vertex, opacity, *layers);
         }
+        for vertex in &shape.ground {
+            self.add_ground(&mut bytes, vertex)?;
+        }
+        for &(position, depth) in &shape.water {
+            let place = glam::Vec2::new(depth, 0.0);
+            add_vertex(&mut bytes, &Vertex { position, place, ..Vertex::PLAIN }, 255, [0; 3]);
+        }
         Ok(bytes)
+    }
+
+    fn material(&self, id: MaterialId) -> Result<&(Material, [u8; 3]), RenderError> {
+        let (index, loaded) = (id.0, self.materials.len());
+        self.materials.get(index).ok_or(RenderError::UnknownMaterial { index, loaded })
+    }
+
+    /// As many bytes as the other vertices, and each one says something else: see `GroundPoint` in the
+    /// shader.
+    fn add_ground(&self, bytes: &mut Vec<u8>, vertex: &GroundVertex) -> Result<(), RenderError> {
+        let GroundVertex { soils, corner } = vertex;
+        let all: f32 = corner.parts.iter().map(|part| part.max(0.0)).sum();
+        let (mut layers, mut reliefs) = ([0; 4], [0; 4]);
+        let (mut sizes, mut parts) = ([8; 4], [0; 4]);
+        let (mut color, mut gloss) = (Vec3::ZERO, 0.0);
+        for (index, soil) in soils.iter().enumerate() {
+            let Some(soil) = soil else { continue };
+            let (material, [layer, relief, _]) = self.material(soil.material)?;
+            let part = corner.parts[index].max(0.0) / all.max(0.001);
+            (layers[index], reliefs[index]) = (*layer, *relief);
+            sizes[index] = (soil.size * 8.0).round().clamp(1.0, 255.0) as u8;
+            parts[index] = (part * 255.0).round() as u8;
+            color += Vec3::from(material.tinted(corner.tint).map(f32::from)) * part;
+            gloss += f32::from(material.look.gloss) * part;
+        }
+        bytes.extend(corner.position.to_array().into_iter().flat_map(f32::to_ne_bytes));
+        let normal = corner.normal.normalize_or(Vec3::Y).to_array();
+        bytes
+            .extend(normal.map(|value| (value * 127.0).round() as i8 as u8).into_iter().chain([0]));
+        bytes.extend(reliefs.into_iter().chain(sizes));
+        bytes.extend(color.to_array().map(|value| value.round() as u8));
+        bytes.push(gloss as u8);
+        bytes.extend(layers.into_iter().chain(parts));
+        Ok(())
     }
 
     fn mesh(&self, index: usize) -> Result<&Mesh, RenderError> {
@@ -602,7 +667,9 @@ impl MeshRenderer {
             pass.draw_indexed(indices.clone(), 0, 0..instances.len() as u32);
         }
         // They are mostly floors: at the end, what is over them is not painted twice.
-        self.draw_shapes(pass, scene, chosen, bare, |shape| 0..shape.solid);
+        // The rest of them have another pipeline, except when only places are read.
+        let last = if bare { GROUND } else { PIECES };
+        self.draw_shapes(pass, scene, chosen, bare, |shape| 0..shape.ends[last]);
     }
 
     /// A part of each shape.
@@ -971,12 +1038,14 @@ fn view_bytes(
             haze.map_or(1.0, |haze| haze.height.max(0.01)),
             look.glow,
             if scene.lamps.is_empty() { 0.0 } else { reach },
-            0.0,
+            camera.target.y,
         ),
         look.clouds.map_or(Vec4::ZERO, |clouds| {
             Vec4::new(clouds.cover, clouds.shade, 1.0 / clouds.size.max(0.01), 0.0)
         }),
         Vec4::new(wind.x, wind.y, camera.target.x, camera.target.z),
+        light(look.water.color).extend(look.water.clear.max(0.01)),
+        Vec4::new(look.water.size.max(0.01), look.water.waves, look.water.time, 0.0),
     ];
     let matrices = [view.to_cols_array(), shadow.to_cols_array()];
     let values = matrices.as_flattened().iter().copied();
@@ -1038,26 +1107,30 @@ impl Surface {
         })
     }
 
-    /// For what is solid, and for what is painted over it.
+    /// For each part of a shape. The models are as its pieces.
     fn pipelines(
         &self,
         device: &wgpu::Device,
         before: &wgpu::BindGroupLayout,
         smooth: bool,
-    ) -> [wgpu::RenderPipeline; 2] {
+    ) -> [wgpu::RenderPipeline; 4] {
         let [view, surface] = &self.layouts;
-        [("fragment", Reads::Everything), ("paint_fragment", Reads::Painted)].map(
-            |(fragment, reads)| {
-                pipeline(
-                    device,
-                    &self.shader,
-                    ("vertex", Some((fragment, SCENE_FORMAT))),
-                    &[Some(view), Some(surface), Some(before)],
-                    reads,
-                    samples(smooth),
-                )
-            },
-        )
+        [
+            ("vertex", "fragment", Reads::Everything),
+            ("ground_vertex", "ground_fragment", Reads::Ground),
+            ("vertex", "paint_fragment", Reads::Painted),
+            ("vertex", "water_fragment", Reads::Painted),
+        ]
+        .map(|(vertex, fragment, reads)| {
+            pipeline(
+                device,
+                &self.shader,
+                (vertex, Some((fragment, SCENE_FORMAT))),
+                &[Some(view), Some(surface), Some(before)],
+                reads,
+                samples(smooth),
+            )
+        })
     }
 }
 
@@ -1068,7 +1141,9 @@ enum Reads {
     /// How far each place is, a bit moved.
     Places(wgpu::DepthBiasState),
     Everything,
-    /// The same, to paint over what is there without hiding anything.
+    /// What a ground of several materials has.
+    Ground,
+    /// As everything, to paint over what is there without hiding anything.
     Painted,
 }
 
@@ -1089,6 +1164,10 @@ fn pipeline(
     let everything = &wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4, 8 => Unorm8x4
     ];
+    let ground = &wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Snorm8x4, 2 => Uint8x4, 9 => Uint8x4, 3 => Unorm8x4, 4 => Uint8x4,
+        8 => Unorm8x4
+    ];
     let each = wgpu::VertexStepMode::Vertex;
     let is_painted = matches!(reads, Reads::Painted);
     let (buffers, bias) = match reads {
@@ -1096,6 +1175,9 @@ fn pipeline(
         Reads::Places(bias) => (vec![buffer(PLACE_BYTES, each, places), copies], Some(bias)),
         Reads::Everything => {
             (vec![buffer(VERTEX_BYTES, each, everything), copies], Some(Default::default()))
+        }
+        Reads::Ground => {
+            (vec![buffer(VERTEX_BYTES, each, ground), copies], Some(Default::default()))
         }
         Reads::Painted => {
             // A bit closer to the eye: it can be at the same height as what is below. Without a slope:
@@ -1195,7 +1277,11 @@ fn lamp_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: NEAR_FORMAT,
-                blend: Some(wgpu::BlendState { color: add, alpha: add }),
+                // The alpha is how high each one is: where two meet, the highest one stays.
+                blend: Some(wgpu::BlendState {
+                    color: add,
+                    alpha: wgpu::BlendComponent { operation: wgpu::BlendOperation::Max, ..add },
+                }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),

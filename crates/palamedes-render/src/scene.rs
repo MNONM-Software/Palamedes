@@ -51,6 +51,8 @@ pub struct Look {
     /// The shade of clouds that nobody sees.
     pub clouds: Option<Clouds>,
     pub haze: Option<Haze>,
+    /// How the lakes of the shapes look.
+    pub water: Water,
     /// How much of what shines by itself spills around it. With 0 it costs nothing.
     pub glow: f32,
     /// Multiplies all the light.
@@ -95,10 +97,25 @@ pub struct Haze {
     pub height: f32,
 }
 
+/// The water of every [`Shape::water`]. It returns the sky and the sun, more when it is seen from the side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Water {
+    /// Where the floor is not seen any more.
+    pub color: Color,
+    /// How many meters of water hide two thirds of the floor.
+    pub clear: f32,
+    /// From one wave to the next one, in meters.
+    pub size: f32,
+    /// How high they are for that size: with 0 it is a mirror, and with 1 there is wind.
+    pub waves: f32,
+    /// Seconds that the waves moved. The game moves it.
+    pub time: f32,
+}
+
 /// A small light, as the one of a street.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lamp {
-    /// On the floor, below it.
+    /// On the floor, below it. What is over a hill does not light what is below.
     pub position: Vec3,
     /// How far it reaches, in meters.
     pub reach: f32,
@@ -109,12 +126,19 @@ pub struct Lamp {
     pub turn: f32,
 }
 
+impl Default for Water {
+    fn default() -> Self {
+        Self { color: Color::rgb(44, 84, 88), clear: 1.6, size: 5.0, waves: 0.35, time: 0.0 }
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
             corners: None,
             clouds: None,
             haze: None,
+            water: Water::default(),
             glow: 0.0,
             exposure: 1.0,
             contrast: 1.0,
@@ -377,10 +401,10 @@ impl Group {
             let (center, radius) = balls[place];
             corners = [corners[0].min(center - radius), corners[1].max(center + radius)];
         }
-        for vertex in &shape.vertices {
-            corners = [corners[0].min(vertex.position), corners[1].max(vertex.position)];
+        for place in shape.places() {
+            corners = [corners[0].min(place), corners[1].max(place)];
         }
-        let nothing = instances.is_empty() && shape.vertices.is_empty();
+        let nothing = instances.is_empty() && shape.places().next().is_none();
         let [low, high] = if nothing { [Vec3::ZERO; 2] } else { corners };
         let (center, radius) = ((low + high) / 2.0, (high - low).length() / 2.0);
         Self(Arc::new(GroupData { instances, models, balls, shape, center, radius, low: low.y }))

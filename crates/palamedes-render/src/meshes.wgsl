@@ -23,12 +23,16 @@ struct View {
     corners: vec4f,
     // Of the haze: its color, and the part of it that a meter has.
     haze: vec4f,
-    // Its height, how much what shines spills, and how far there are lamps.
+    // Its height, how much what shines spills, how far there are lamps, and the height of the target.
     air: vec4f,
     // Of the clouds: cover, shade, and how many are in a meter.
     clouds: vec4f,
     // Where the wind took them, and the middle of the lamps.
     places: vec4f,
+    // Of the water: its color, and how many meters of it hide the floor.
+    water: vec4f,
+    // The size of its waves, how high they are, and the time.
+    waves: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -198,6 +202,9 @@ fn below_clouds(world: vec3f) -> f32 {
     return 1.0 - view.clouds.y * smoothstep(edge - 0.1, edge + 0.12, thick);
 }
 
+// Meters of each step of the height of a lamp.
+const LAMP_STEP: f32 = 0.5;
+
 // The light of the lamps around. They are low: a roof does not get it.
 fn lamplight(world: vec3f, normal: vec3f) -> vec3f {
     let reach = view.air.z;
@@ -205,9 +212,12 @@ fn lamplight(world: vec3f, normal: vec3f) -> vec3f {
     if reach <= 0.0 || max(abs(side.x), abs(side.y)) >= 0.99 {
         return vec3f(0.0);
     }
-    let light = textureSampleLevel(lamps, image_sampler, side * 0.5 + 0.5, 0.0).rgb;
-    let roof = smoothstep(1.5, 3.0, world.y) * smoothstep(0.3, 0.7, normal.y);
-    let low = (1.0 - smoothstep(2.0, 7.5, world.y)) * (1.0 - roof);
+    let found = textureSampleLevel(lamps, image_sampler, side * 0.5 + 0.5, 0.0);
+    let light = found.rgb;
+    // Over the floor of the lamp, as `lamp_fragment` left it.
+    let high = world.y - view.air.w - (found.a * 255.0 - 128.0) * LAMP_STEP;
+    let roof = smoothstep(1.5, 3.0, high) * smoothstep(0.3, 0.7, normal.y);
+    let low = (1.0 - smoothstep(2.0, 7.5, high)) * (1.0 - roof);
     return light * light * low * (0.45 + 0.55 * max(normal.y, 0.0)) * 2.0;
 }
 
@@ -441,15 +451,169 @@ fn lit(in: Surface, image: vec3f, front: bool) -> vec4f {
     }
     let shines = max(emission.r, max(emission.g, emission.b));
     color = mix(color, emission, shines);
+    let far = smoothstep(0.5, 1.0, away / view.eye.w);
+    // The last number says what shines by itself, for the glow.
+    return vec4f(through_air(color, in.world, looking, away, shines), shines * (1.0 - far));
+}
+
+// What is left of a color after the haze and the distance.
+fn through_air(own: vec3f, world: vec3f, looking: vec3f, away: f32, shines: f32) -> vec3f {
+    var color = own;
     if view.haze.a > 0.0 {
         // Towards the sun, the air shines.
         let glare = pow(max(-dot(looking, view.sun.xyz), 0.0), 6.0) * 0.5;
         let air = view.haze.rgb + view.sun_light.rgb * glare;
-        color = mix(color, min(air, vec3f(1.0)), hidden(in.world, away) * (1.0 - shines * 0.7));
+        color = mix(color, min(air, vec3f(1.0)), hidden(world, away) * (1.0 - shines * 0.7));
     }
-    let far = smoothstep(0.5, 1.0, away / view.eye.w);
-    // The last number says what shines by itself, for the glow.
-    return vec4f(mix(color, view.background.rgb, far), shines * (1.0 - far));
+    return mix(color, view.background.rgb, smoothstep(0.5, 1.0, away / view.eye.w));
+}
+
+// A corner of a ground of several materials. It has the same bytes as `Corner`.
+struct GroundPoint {
+    @location(0) position: vec3f,
+    @location(1) normal: vec4f,
+    // Of each material: the layer of its relief, and the eighths of a meter of its image.
+    @location(2) reliefs: vec4u,
+    @location(9) sizes: vec4u,
+    // With its gloss.
+    @location(3) color: vec4f,
+    // Of each material: the layer of its color, and how much there is of it.
+    @location(4) layers: vec4u,
+    @location(8) parts: vec4f,
+}
+
+struct Ground {
+    @builtin(position) position: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) color: vec4f,
+    @location(3) parts: vec4f,
+    @location(4) @interpolate(flat, either) layers: vec4u,
+    @location(5) @interpolate(flat, either) reliefs: vec4u,
+    @location(6) @interpolate(flat, either) sizes: vec4f,
+}
+
+@vertex
+fn ground_vertex(in: GroundPoint) -> Ground {
+    var out: Ground;
+    out.world = in.position;
+    out.position = view.view_projection * vec4f(in.position, 1.0);
+    out.normal = in.normal.xyz;
+    out.color = vec4f(to_linear(in.color.rgb), in.color.a);
+    out.parts = in.parts;
+    out.layers = in.layers;
+    out.reliefs = in.reliefs;
+    out.sizes = vec4f(in.sizes) / 8.0;
+    return out;
+}
+
+// From here on the same image is also laid much larger, so that it is not seen to repeat.
+const REPEATS: vec2f = vec2f(70.0, 350.0);
+// And from here on its relief is not seen.
+const RELIEF_ENDS: f32 = 260.0;
+
+@fragment
+fn ground_fragment(in: Ground, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let place = vec2f(in.world.x, -in.world.z);
+    let wide = dpdx(place);
+    let high = dpdy(place);
+    let away = distance(view.eye.xyz, in.world);
+    let large = smoothstep(REPEATS.x, REPEATS.y, away) * 0.6;
+    var colors = array<vec3f, 4>();
+    var scores = vec4f(0.0);
+    for (var index = 0; index < 4; index++) {
+        let part = in.parts[index];
+        if part < 0.01 {
+            continue;
+        }
+        let size = in.sizes[index];
+        let layer = in.layers[index];
+        var color = textureSampleGrad(images, image_sampler, place / size, layer, wide / size, high / size).rgb;
+        if large > 0.0 {
+            // Turned, so that the two of them do not go together.
+            let turned = mat2x2f(0.8, 0.6, -0.6, 0.8);
+            let scale = 1.0 / (size * 7.3);
+            let more = textureSampleGrad(
+                images, image_sampler, turned * place * scale, layer, turned * wide * scale,
+                turned * high * scale
+            ).rgb;
+            color = mix(color, more, large);
+        }
+        colors[index] = color;
+        // What is bright stands out, and gets first into the others.
+        scores[index] = part + dot(color, vec3f(0.3)) * min(part * 4.0, 1.0);
+    }
+    let most = max(max(scores.x, scores.y), max(scores.z, scores.w)) - 0.18;
+    let left = max(scores - most, vec4f(0.0)) * ceil(in.parts - 0.01);
+    let parts = left / (left.x + left.y + left.z + left.w);
+    var image = vec3f(0.0);
+    var relief = vec2f(0.0);
+    for (var index = 0; index < 4; index++) {
+        let part = parts[index];
+        if part <= 0.0 {
+            continue;
+        }
+        image += colors[index] * part;
+        let layer = in.reliefs[index];
+        if layer != 0u && away < RELIEF_ENDS {
+            let size = in.sizes[index];
+            let found = textureSampleGrad(images, image_sampler, place / size, layer, wide / size, high / size).xy;
+            relief += (found * 2.0 - 1.0) * part;
+        }
+    }
+    relief *= 1.0 - smoothstep(RELIEF_ENDS * 0.6, RELIEF_ENDS, away);
+    var own: Surface;
+    own.position = in.position;
+    own.world = in.world;
+    own.normal = normalize(normalize(in.normal) + vec3f(relief.x, 0.0, relief.y));
+    own.color = in.color.rgb;
+    own.shine = vec2f(in.color.a, 0.0);
+    return lit(own, image, front);
+}
+
+// How high the water is, in parts of the size of a wave. Some waves go with the wind, and others do not.
+fn wave(place: vec2f, time: f32) -> f32 {
+    let first = noise(place + vec2f(0.35, 0.2) * time);
+    let second = noise(place * 2.1 + vec2f(-0.3, 0.45) * time + 19.0) * 0.5;
+    let third = noise(place * 4.7 + vec2f(0.7, -0.4) * time + 53.0) * 0.22;
+    return first + second + third;
+}
+
+// The place of its image is how deep it is.
+@fragment
+fn water_fragment(in: Surface) -> @location(0) vec4f {
+    let depth = in.place.x;
+    if depth <= 0.0 {
+        return vec4f(0.0);
+    }
+    let to_eye = view.eye.xyz - in.world;
+    let away = length(to_eye);
+    let looking = to_eye / away;
+    let place = in.world.xz / view.waves.x;
+    let time = view.waves.z;
+    let step = 0.08;
+    let here = wave(place, time);
+    let slope = vec2f(wave(place + vec2f(step, 0.0), time), wave(place + vec2f(0.0, step), time)) - here;
+    // From far away they are smaller than a pixel, and only what they do on average is left.
+    let seen = view.waves.y / (1.0 + away / (view.waves.x * 45.0));
+    let normal = normalize(vec3f(-slope.x / step * seen * 0.4, 1.0, -slope.y / step * seen * 0.4));
+
+    let sun = view.sun_light.rgb * sunlit(in.world, vec3f(0.0, 1.0, 0.0)) * below_clouds(in.world);
+    let body = view.water.rgb * (sun * max(view.sun.y, 0.0) + view.ambient.rgb);
+    var sky = reflect(-looking, normal);
+    sky.y = abs(sky.y);
+    let side = 0.02 + 0.98 * pow(1.0 - max(dot(normal, looking), 0.0), 5.0);
+    let middle = normalize(looking + view.sun.xyz);
+    let spark = sun * pow(max(dot(normal, middle), 0.0), 420.0) * 5.0;
+
+    let full = 1.0 - exp(-depth / view.water.w);
+    // The last centimeters are foam, that comes and goes.
+    let foam = smoothstep(0.3, 0.05, depth) * smoothstep(0.75, 1.25, here) * 0.35;
+    let light = body * full * (1.0 - side) + mirrored(sky) * side + spark
+        + (sun * max(view.sun.y, 0.0) + view.ambient.rgb) * foam;
+    let cover = min(1.0 - (1.0 - full) * (1.0 - side) + foam, 1.0);
+    let color = finished(light / max(cover, 0.01));
+    return vec4f(through_air(color, in.world, looking, away, 0.0), cover * smoothstep(0.0, 0.08, depth));
 }
 
 // One triangle that covers the whole screen.
@@ -507,6 +671,8 @@ struct Pool {
     // In meters from the lamp, and where the walls are. Both as if it was not turned.
     @location(2) away: vec2f,
     @location(3) @interpolate(flat, either) walls: vec4f,
+    // Its floor over the target, from 0 to 1.
+    @location(4) @interpolate(flat, either) high: f32,
 }
 
 @vertex
@@ -527,6 +693,8 @@ fn lamp_vertex(
     out.color = color.rgb;
     out.away = corner * place.w;
     out.walls = walls;
+    let steps = round((place.y - view.air.w) / LAMP_STEP);
+    out.high = clamp(steps + 128.0, 1.0, 255.0) / 255.0;
     return out;
 }
 
@@ -536,7 +704,7 @@ fn lamp_fragment(in: Pool) -> @location(0) vec4f {
     // It gets into the wall a bit, so that its face has light.
     let left = vec4f(in.walls.xy + in.away, in.walls.zw - in.away);
     let free = smoothstep(-0.7, 0.1, min(min(left.x, left.y), min(left.z, left.w)));
-    return vec4f(in.color * near * free, 1.0);
+    return vec4f(in.color * near * free, select(0.0, in.high, near > 0.0));
 }
 
 // Mixes the four nearest pixels of an image, at a part of its size.

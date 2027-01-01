@@ -3,9 +3,9 @@
 use std::sync::{Mutex, PoisonError};
 
 use palamedes_render::{
-    Camera, Camera3d, Clouds, Color, Corners, Frame, Group, Haze, Image, Instance, Lamp, Light,
-    Lighting, Look, Material, MaterialId, Model, Quality, RenderError, Scene, Shape, Size, Sprite,
-    Sun, Textures, Vec2, Vec3,
+    Camera, Camera3d, Clouds, Color, Corners, Frame, GroundCorner, Group, Haze, Image, Instance,
+    Lamp, Light, Lighting, Look, Material, MaterialId, Model, Quality, RenderError, Scene, Shape,
+    Size, Soil, Sprite, Sun, Textures, Vec2, Vec3, Water,
 };
 
 const SIZE: Size = Size { width: 80, height: 60 };
@@ -388,6 +388,88 @@ fn what_is_painted_lets_see_what_is_below() {
     // It is added before, but what is higher hides it.
     let [_, middle, right] = draw(plain, [WHITE; 2], Some(1.0));
     assert!(middle[0] > 150 && middle[1] < 20 && right[1] > 200, "{middle:?} {right:?}");
+}
+
+/// Two triangles of 60 meters, flat, that change from one side to the other.
+fn two_sides<T>(corner: impl Fn(Vec3, bool) -> T) -> ([T; 4], [[u32; 3]; 2]) {
+    let corners = [[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]];
+    let corners = corners.map(|[x, z]| corner(Vec3::new(x, 0.0, z) * 30.0, x > 0.0));
+    (corners, [[0, 1, 2], [0, 2, 3]])
+}
+
+#[test]
+fn the_materials_of_a_ground_mix_and_take_the_light_of_their_slope() {
+    let mut textures = Textures::new();
+    let [red, blue] = [Color::rgb(200, 0, 0), Color::rgb(0, 0, 200)]
+        .map(|color| textures.add_material(Material::plain(color)));
+    let soils = [red, blue].map(|material| Soil { material, size: 4.0 });
+    let draw = |normal: Vec3, tint: Color| {
+        let (corners, triangles) = two_sides(|position, is_right| {
+            let parts = if is_right { [0.0, 3.0, 0.0, 0.0] } else { [1.0, 0.0, 0.0, 0.0] };
+            GroundCorner { position, normal, parts, tint }
+        });
+        let mut shape = Shape::new();
+        shape.ground(&soils, &corners, triangles);
+        let image = capture(&textures, &above(vec![Group::with_shape(vec![], shape)]));
+        let image = image.expect("capture");
+        [at(&image, 17, 30), at(&image, 40, 30), at(&image, 63, 30)]
+    };
+    let [left, middle, right] = draw(Vec3::Y, WHITE);
+    assert!(left[0] > 150 && left[2] < 90 && right[2] > 150 && right[0] < 90, "{left:?} {right:?}");
+    assert!(middle[0] > 90 && middle[2] > 90, "{middle:?}");
+    // The sun is above: what looks to a side gets less.
+    let [slope, ..] = draw(Vec3::new(1.0, 1.0, 0.0), WHITE);
+    assert!(slope[0] + 20 < left[0], "{slope:?} {left:?}");
+    let [tinted, ..] = draw(Vec3::Y, Color::rgb(120, 255, 255));
+    assert!(tinted[0] + 50 < left[0], "{tinted:?} {left:?}");
+}
+
+#[test]
+fn the_water_hides_the_floor_where_it_is_deep() {
+    let mut textures = Textures::new();
+    let floor = textures.add_material(Material::plain(Color::rgb(220, 60, 40)));
+    let green = Color::rgb(0, 120, 60);
+    let draw = |deep: f32, waves: f32, time: f32| {
+        let mut shape = Shape::new();
+        square(&mut shape, floor, WHITE, [0.0, -1.0], 30.0);
+        let (corners, triangles) =
+            two_sides(|place, is_right| (place, if is_right { deep } else { 0.0 }));
+        shape.water(&corners, triangles);
+        let mut frame = above(vec![Group::with_shape(vec![], shape)]);
+        let own = scene(&mut frame);
+        // The sun is at a side, to not see it in the water.
+        own.sun.direction = Vec3::new(1.0, 1.0, 0.0);
+        own.look.water = Water { color: green, clear: 1.0, size: 6.0, waves, time };
+        capture(&textures, &frame).expect("capture")
+    };
+    let image = draw(20.0, 0.0, 0.0);
+    let (shore, deep) = (at(&image, 17, 30), at(&image, 62, 30));
+    assert!(shore[0] > 120 && deep[0] < 60 && deep[1] > 60, "{shore:?} {deep:?}");
+    let dry = at(&draw(0.0, 0.0, 0.0), 62, 30);
+    assert!(dry[0] > 120 && dry[1] < 90, "{dry:?}");
+    // The waves move, and a mirror does not change.
+    assert_ne!(draw(20.0, 1.0, 0.0).pixels, draw(20.0, 1.0, 3.0).pixels);
+}
+
+#[test]
+fn a_lamp_on_a_hill_lights_the_hill_and_not_what_is_below() {
+    let mut textures = Textures::new();
+    let gray = textures.add_material(Material::plain(Color::rgb(200, 200, 200)));
+    let draw = |floor: f32, lamp: f32| {
+        let mut shape = Shape::new();
+        square(&mut shape, gray, WHITE, [0.0, floor], 30.0);
+        let mut frame = above(vec![Group::with_shape(vec![], shape)]);
+        let own = scene(&mut frame);
+        own.sun.intensity = 0.0;
+        let position = Vec3::Y * lamp;
+        own.lamps = vec![Lamp { position, reach: 20.0, color: WHITE, walls: None, turn: 0.0 }];
+        at(&capture(&textures, &frame).expect("capture"), 40, 30)[0]
+    };
+    let flat = draw(0.0, 0.0);
+    assert!(flat > 120, "{flat}");
+    assert!(draw(25.0, 25.0) > 120 && draw(-30.0, -30.0) > 120);
+    let (below, near) = (draw(25.0, 0.0), draw(0.0, 0.2));
+    assert!(below < 10 && flat.abs_diff(near) < 4, "{below} {near} {flat}");
 }
 
 #[test]
